@@ -1,0 +1,10 @@
+# ProcureManage
+
+> Enterprise IT asset management and procurement suite: track hardware, licenses, warranties, purchase orders, and vendor invoices in one place.
+
+ProcureManage helps IT teams centralize asset lifecycle, procurement workflows (requisitions, RFQs, POs, GRNs/PRNs), license and AMC tracking, warranty lookups (Dell, HP, Lenovo, Fortinet, HPE Aruba), and vendor invoice automation with AI extraction.
+
+## Pages
+
+- [Home](/): Product overview and sign-in entry point.
+- [Sign in](/auth): Authenticate to access the ProcureManage suite.

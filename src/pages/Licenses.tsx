@@ -1,0 +1,195 @@
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Plus, Key, Users, Trash2 } from "lucide-react";
+import { toast } from "@/hooks/use-toast";
+import { StatsCard } from "@/components/StatsCard";
+import { CalendarClock, Package as PkgIcon } from "lucide-react";
+
+export default function Licenses() {
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<any | null>(null);
+  const [manageOpen, setManageOpen] = useState<any | null>(null);
+
+  const { data: licenses, refetch } = useQuery({
+    queryKey: ["licenses"],
+    queryFn: async () => (await supabase.from("software_licenses" as any).select("*").order("created_at", { ascending: false })).data || [],
+  });
+
+  const kpis = useMemo(() => {
+    const list = (licenses as any[]) || [];
+    const now = new Date();
+    const soon = new Date(); soon.setDate(now.getDate() + 30);
+    return {
+      total: list.length,
+      seats: list.reduce((s, l) => s + (l.seats_total || 0), 0),
+      used: list.reduce((s, l) => s + (l.seats_used || 0), 0),
+      expiring: list.filter((l) => l.expiry_date && new Date(l.expiry_date) <= soon && new Date(l.expiry_date) >= now).length,
+    };
+  }, [licenses]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div><h1 className="text-3xl font-bold">Software Licenses</h1>
+          <p className="text-muted-foreground">Track seats, expiry, and compliance</p>
+        </div>
+        <Button onClick={() => { setEditing(null); setOpen(true); }}><Plus className="w-4 h-4 mr-2" /> Add License</Button>
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatsCard title="Licenses" value={kpis.total} icon={Key} />
+        <StatsCard title="Total Seats" value={kpis.seats} icon={PkgIcon} />
+        <StatsCard title="Used Seats" value={kpis.used} icon={Users} />
+        <StatsCard title="Expiring 30d" value={kpis.expiring} icon={CalendarClock} />
+      </div>
+      <Card className="p-6">
+        <div className="overflow-x-auto"><Table>
+          <TableHeader><TableRow>
+            <TableHead>License #</TableHead><TableHead>Product</TableHead><TableHead>Publisher</TableHead>
+            <TableHead>Type</TableHead><TableHead>Seats</TableHead><TableHead>Expiry</TableHead>
+            <TableHead>Status</TableHead><TableHead></TableHead>
+          </TableRow></TableHeader>
+          <TableBody>
+            {(licenses as any[] || []).map((l: any) => {
+              const pct = l.seats_total ? Math.round((l.seats_used / l.seats_total) * 100) : 0;
+              const daysToExpiry = l.expiry_date ? Math.ceil((new Date(l.expiry_date).getTime() - Date.now()) / 86400000) : null;
+              return (
+                <TableRow key={l.id}>
+                  <TableCell className="font-mono text-xs">{l.license_number}</TableCell>
+                  <TableCell className="font-medium">{l.product_name}</TableCell>
+                  <TableCell>{l.publisher || "—"}</TableCell>
+                  <TableCell><Badge variant="outline">{l.license_type || "—"}</Badge></TableCell>
+                  <TableCell className="w-40">
+                    <div className="text-xs mb-1">{l.seats_used}/{l.seats_total}</div>
+                    <Progress value={pct} className="h-1.5" />
+                  </TableCell>
+                  <TableCell>
+                    {l.expiry_date ? (
+                      <>
+                        <div className="text-sm">{l.expiry_date}</div>
+                        {daysToExpiry !== null && daysToExpiry <= 30 && daysToExpiry >= 0 && <Badge variant="destructive" className="text-[10px]">{daysToExpiry}d</Badge>}
+                      </>
+                    ) : "—"}
+                  </TableCell>
+                  <TableCell><Badge className={l.status === "Active" ? "bg-emerald-600" : "bg-muted"}>{l.status}</Badge></TableCell>
+                  <TableCell className="text-right space-x-1">
+                    <Button size="sm" variant="outline" onClick={() => setManageOpen(l)}><Users className="w-3 h-3 mr-1" /> Seats</Button>
+                    <Button size="sm" variant="ghost" onClick={() => { setEditing(l); setOpen(true); }}>Edit</Button>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+            {!licenses?.length && <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">No licenses</TableCell></TableRow>}
+          </TableBody>
+        </Table></div>
+      </Card>
+      <LicenseDialog open={open} onOpenChange={setOpen} lic={editing} onSuccess={refetch} />
+      {manageOpen && <SeatsDialog license={manageOpen} onOpenChange={(v) => !v && setManageOpen(null)} onSuccess={refetch} />}
+    </div>
+  );
+}
+
+function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
+  const [form, setForm] = useState<any>({ status: "Active", seats_total: 1, seats_used: 0 });
+  useMemo(() => {
+    if (open) setForm(lic || { status: "Active", seats_total: 1, seats_used: 0, license_type: "Subscription" });
+  }, [open, lic]);
+  const save = async () => {
+    if (!form.product_name) return toast({ title: "Product name required", variant: "destructive" });
+    if (lic?.id) await supabase.from("software_licenses" as any).update(form).eq("id", lic.id);
+    else {
+      const { data: n } = await supabase.rpc("gen_seq_number" as any, { prefix: "LIC", seq: "license_number_seq" });
+      const { data: { user } } = await supabase.auth.getUser();
+      await supabase.from("software_licenses" as any).insert({ ...form, license_number: (n as unknown as string) || `LIC-${Date.now()}`, created_by: user?.id });
+    }
+    toast({ title: "Saved" }); onSuccess(); onOpenChange(false);
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader><DialogTitle>{lic ? "Edit License" : "New License"}</DialogTitle></DialogHeader>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="col-span-2"><Label>Product Name *</Label><Input value={form.product_name || ""} onChange={(e) => setForm({ ...form, product_name: e.target.value })} /></div>
+          <div><Label>Publisher</Label><Input value={form.publisher || ""} onChange={(e) => setForm({ ...form, publisher: e.target.value })} placeholder="Microsoft, Adobe..." /></div>
+          <div><Label>Type</Label>
+            <Select value={form.license_type || ""} onValueChange={(v) => setForm({ ...form, license_type: v })}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>{["Perpetual", "Subscription", "Volume", "OEM", "Trial"].map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+          <div><Label>Seats Total</Label><Input type="number" value={form.seats_total || 0} onChange={(e) => setForm({ ...form, seats_total: Number(e.target.value) })} /></div>
+          <div><Label>Seats Used</Label><Input type="number" value={form.seats_used || 0} onChange={(e) => setForm({ ...form, seats_used: Number(e.target.value) })} /></div>
+          <div><Label>Purchase Date</Label><Input type="date" value={form.purchase_date || ""} onChange={(e) => setForm({ ...form, purchase_date: e.target.value })} /></div>
+          <div><Label>Expiry Date</Label><Input type="date" value={form.expiry_date || ""} onChange={(e) => setForm({ ...form, expiry_date: e.target.value })} /></div>
+          <div><Label>Cost</Label><Input type="number" value={form.cost || 0} onChange={(e) => setForm({ ...form, cost: Number(e.target.value) })} /></div>
+          <div><Label>Status</Label>
+            <Select value={form.status || "Active"} onValueChange={(v) => setForm({ ...form, status: v })}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>{["Active", "Expired", "Cancelled"].map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+          <div className="col-span-2"><Label>License Key</Label><Input value={form.license_key || ""} onChange={(e) => setForm({ ...form, license_key: e.target.value })} /></div>
+          <div className="col-span-2"><Label>Notes</Label><Textarea value={form.notes || ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
+        </div>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button onClick={save}>Save</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SeatsDialog({ license, onOpenChange, onSuccess }: any) {
+  const { data: seats, refetch } = useQuery({
+    queryKey: ["license-seats", license.id],
+    queryFn: async () => (await supabase.from("license_assignments" as any).select("*").eq("license_id", license.id)).data || [],
+  });
+  const [form, setForm] = useState<any>({ assigned_date: new Date().toISOString().slice(0, 10) });
+
+  const add = async () => {
+    if (!form.assigned_to_name) return;
+    await supabase.from("license_assignments" as any).insert({ ...form, license_id: license.id });
+    await supabase.from("software_licenses" as any).update({ seats_used: (license.seats_used || 0) + 1 }).eq("id", license.id);
+    setForm({ assigned_date: new Date().toISOString().slice(0, 10) });
+    refetch(); onSuccess();
+  };
+  const revoke = async (id: string) => {
+    await supabase.from("license_assignments" as any).delete().eq("id", id);
+    await supabase.from("software_licenses" as any).update({ seats_used: Math.max(0, (license.seats_used || 0) - 1) }).eq("id", license.id);
+    refetch(); onSuccess();
+  };
+  return (
+    <Dialog open={true} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader><DialogTitle>{license.product_name} — Seat Assignments</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          <div className="grid grid-cols-4 gap-2 items-end p-3 border rounded">
+            <div className="col-span-2"><Label>Assign to (name)</Label><Input value={form.assigned_to_name || ""} onChange={(e) => setForm({ ...form, assigned_to_name: e.target.value })} /></div>
+            <div><Label>Email</Label><Input value={form.assigned_to_email || ""} onChange={(e) => setForm({ ...form, assigned_to_email: e.target.value })} /></div>
+            <Button onClick={add}>Assign</Button>
+          </div>
+          <div className="overflow-x-auto"><Table>
+            <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Device</TableHead><TableHead>Assigned</TableHead><TableHead></TableHead></TableRow></TableHeader>
+            <TableBody>{((seats as any[]) || []).map((s: any) => (
+              <TableRow key={s.id}>
+                <TableCell>{s.assigned_to_name}</TableCell>
+                <TableCell>{s.assigned_to_email || "—"}</TableCell>
+                <TableCell>{s.device_hostname || "—"}</TableCell>
+                <TableCell>{s.assigned_date}</TableCell>
+                <TableCell><Button size="icon" variant="ghost" onClick={() => revoke(s.id)}><Trash2 className="w-4 h-4 text-destructive" /></Button></TableCell>
+              </TableRow>
+            ))}</TableBody>
+          </Table></div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

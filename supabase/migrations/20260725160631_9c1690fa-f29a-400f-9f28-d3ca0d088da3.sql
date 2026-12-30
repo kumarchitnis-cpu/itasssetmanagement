@@ -1,0 +1,2 @@
+ALTER TABLE public.rfq_vendors ADD COLUMN IF NOT EXISTS last_reminder_at TIMESTAMP WITH TIME ZONE;
+CREATE INDEX IF NOT EXISTS idx_rfq_vendors_open_deadline ON public.rfq_vendors(status) WHERE submitted_at IS NULL;

@@ -1,0 +1,19 @@
+project_id = "ogircmobvtbrrncarmpl"
+
+[functions.vendor-onboard-public]
+verify_jwt = false
+
+[functions.rfq-public]
+verify_jwt = false
+
+[functions.payment-reminders]
+verify_jwt = false
+
+[functions.warranty-portal-public]
+verify_jwt = false
+
+[functions.warranty-alerts]
+verify_jwt = false
+
+[functions.budget-report-exports]
+verify_jwt = false

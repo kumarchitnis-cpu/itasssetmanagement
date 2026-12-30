@@ -1,0 +1,1 @@
+UPDATE public.purchase_requisitions SET status = 'Pending Manager Approval' WHERE status = 'Pending Approval';

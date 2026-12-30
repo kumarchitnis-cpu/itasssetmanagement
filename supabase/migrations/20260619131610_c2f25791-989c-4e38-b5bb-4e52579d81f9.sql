@@ -1,0 +1,1 @@
+ALTER TABLE public.employee_assets ADD COLUMN IF NOT EXISTS serial_number text;

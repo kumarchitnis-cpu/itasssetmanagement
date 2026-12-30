@@ -1,0 +1,1 @@
+UPDATE public.assets SET warranty_start='2026-06-18', warranty_end='2029-06-17', warranty_status='Active', warranty_lookup_status='success', support_level='AppleCare+', model='MacBook Pro (16-inch, M5 Pro or M5 Max)', warranty_error_message=NULL WHERE serial_number='KKVF92NC29';

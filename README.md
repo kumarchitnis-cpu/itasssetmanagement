@@ -1,4 +1,18 @@
-# Welcome to your Lovable project
+# IT Asset Management
+
+## Deploy publicly with GitHub Pages
+
+The `main` branch is published automatically to GitHub Pages by `.github/workflows/deploy-pages.yml`.
+
+1. In the GitHub repository, add these repository secrets under **Settings → Secrets and variables → Actions**:
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_PUBLISHABLE_KEY`
+2. Under **Settings → Pages**, set the build and deployment source to **GitHub Actions**.
+3. Push to `main` or run **Deploy to GitHub Pages** from the Actions tab.
+
+The project site URL is `https://kumarchitnis-cpu.github.io/itasssetmanagement/`. Add that URL (including `/auth`) to the Supabase project's allowed authentication redirect URLs. The frontend publishable key is intended for browser use; never add a Supabase service role key to these secrets or the frontend build.
+
+## Local development
 
 ## Project info
 

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { appUrl } from "@/lib/appUrl";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -258,7 +259,7 @@ export default function Warranties() {
       .select("token")
       .single();
     if (error) return toast({ title: "Could not create portal link", description: error.message, variant: "destructive" });
-    const url = `${window.location.origin}/warranty-portal/${(data as any).token}`;
+    const url = appUrl(`/warranty-portal/${(data as any).token}`);
     await navigator.clipboard.writeText(url).catch(() => undefined);
     toast({ title: "Vendor portal link copied", description: url });
     qc.invalidateQueries({ queryKey: ["warranty-portal-invites"] });
@@ -560,7 +561,7 @@ export default function Warranties() {
                           <Button
                             size="sm" variant="outline"
                             onClick={() => {
-                              const url = `${window.location.origin}/warranty-portal/${iv.token}`;
+                              const url = appUrl(`/warranty-portal/${iv.token}`);
                               navigator.clipboard.writeText(url).catch(() => undefined);
                               toast({ title: "Link copied", description: url });
                             }}

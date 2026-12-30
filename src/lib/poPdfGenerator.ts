@@ -1,6 +1,7 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { supabase } from "@/integrations/supabase/client";
+import { appUrl } from "@/lib/appUrl";
 import QRCode from "qrcode";
 import JsBarcode from "jsbarcode";
 
@@ -51,7 +52,7 @@ export async function generatePOPdf(po: POData): Promise<jsPDF> {
 
   // QR code (top-right corner, on header)
   try {
-    const verifyUrl = `${window.location.origin}/purchase-orders/${po.id}`;
+  const verifyUrl = appUrl(`/purchase-orders/${po.id}`);
     const qrDataUrl = await QRCode.toDataURL(verifyUrl, { width: 96, margin: 0 });
     doc.addImage(qrDataUrl, "PNG", pageWidth - 26, 5, 22, 22);
   } catch (e) { console.warn("QR failed", e); }

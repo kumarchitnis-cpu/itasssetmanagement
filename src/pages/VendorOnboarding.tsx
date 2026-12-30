@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
+import { appUrl } from "@/lib/appUrl";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -397,7 +398,7 @@ export default function VendorOnboarding() {
       toast({ title: "No vendor email on file", variant: "destructive" });
       return false;
     }
-    const url = `${window.location.origin}/onboard/${invite.token}`;
+    const url = appUrl(`/onboard/${invite.token}`);
     const { error } = await supabase.functions.invoke("send-invite-email", {
       body: {
         invite_id: invite.id,
@@ -438,7 +439,7 @@ export default function VendorOnboarding() {
         .single();
       if (error) throw error;
       const created = inserted as InviteRow;
-      const url = `${window.location.origin}/onboard/${token}`;
+      const url = appUrl(`/onboard/${token}`);
       setInviteLink(url);
       setLastCreatedInvite(created);
       await logInviteEvent(created.id, "created", { vendor_name: created.vendor_name, email: created.email });
@@ -893,7 +894,7 @@ export default function VendorOnboarding() {
                   <TableCell className="text-xs">{inv.email_sent_at ? format(new Date(inv.email_sent_at), "PP p") : "—"}</TableCell>
                   <TableCell className="text-xs">{inv.created_request_id ? "Bound" : "—"}</TableCell>
                   <TableCell className="text-right space-x-1">
-                    <Button size="sm" variant="ghost" onClick={() => { navigator.clipboard.writeText(`${window.location.origin}/onboard/${inv.token}`); toast({ title: "Link copied" }); }}>
+                    <Button size="sm" variant="ghost" onClick={() => { navigator.clipboard.writeText(appUrl(`/onboard/${inv.token}`)); toast({ title: "Link copied" }); }}>
                       <Copy className="w-3.5 h-3.5" />
                     </Button>
                     {inv.status === "pending" && inv.email && (

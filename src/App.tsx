@@ -17,7 +17,7 @@ import Invoices from "./pages/Invoices";
 import InvoiceDetail from "./pages/InvoiceDetail";
 import AssetDetail from "./pages/AssetDetail";
 import GRN from "./pages/GRN";
-import PRN from "./pages/PRN";
+import PRN from "./pages/PrnPage";
 import Payments from "./pages/Payments";
 import CreditDebitNotes from "./pages/CreditDebitNotes";
 import WriteOff from "./pages/WriteOff";
@@ -146,7 +146,7 @@ const App = () => (
       <AccessMatrixValidator />
       <Toaster />
       <Sonner />
-      <BrowserRouter>
+      <BrowserRouter basename={import.meta.env.BASE_URL}>
         <Routes>
           <Route path="/auth" element={<Auth />} />
           <Route path="/.lovable/oauth/consent" element={<OAuthConsent />} />

@@ -25,6 +25,7 @@ import {
   Lock as LockIcon,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { appUrl } from "@/lib/appUrl";
 import { lovable } from "@/integrations/lovable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -433,7 +434,7 @@ export default function Auth() {
         email: validated.email,
         password: validated.password,
         options: {
-          emailRedirectTo: `${window.location.origin}${nextPath}`,
+          emailRedirectTo: appUrl(nextPath),
         },
       });
       if (error) throw error;
@@ -472,7 +473,7 @@ export default function Auth() {
       const validated = z.string().email().parse(email);
       setLoading(true);
       const { error } = await supabase.auth.resetPasswordForEmail(validated, {
-        redirectTo: `${window.location.origin}/auth`,
+        redirectTo: appUrl("/auth"),
       });
       if (error) throw error;
       toast({
@@ -498,7 +499,7 @@ export default function Auth() {
     try {
       setOauthLoading(provider);
       const result = await lovable.auth.signInWithOAuth(provider, {
-        redirect_uri: `${window.location.origin}${nextPath}`,
+        redirect_uri: appUrl(nextPath),
       });
       if (result.error) throw result.error;
       if (result.redirected) return;

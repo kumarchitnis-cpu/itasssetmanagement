@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { appUrl } from "@/lib/appUrl";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -209,12 +210,12 @@ function RFQDialog({ open, onOpenChange, rfq, onSuccess }: { open: boolean; onOp
       ];
 
       if (sendNow) {
-        const appUrl = window.location.origin;
+        const appBaseUrl = appUrl();
         for (const inv of allInvites) {
           if (!inv.invite_email && !inv.vendors?.contact_email) continue;
           try {
             const { error } = await supabase.functions.invoke("send-rfq-email", {
-              body: { rfqInviteId: inv.id, appUrl },
+              body: { rfqInviteId: inv.id, appUrl: appBaseUrl },
             });
             if (error) console.error("send-rfq-email error", inv.id, error);
           } catch (e) { console.error(e); }
@@ -233,14 +234,14 @@ function RFQDialog({ open, onOpenChange, rfq, onSuccess }: { open: boolean; onOp
   };
 
   const copyLink = (token: string) => {
-    const url = `${window.location.origin}/rfq-quote/${token}`;
+    const url = appUrl(`/rfq-quote/${token}`);
     navigator.clipboard.writeText(url);
     toast({ title: "Link copied", description: url });
   };
 
   const resendEmail = async (inviteId: string) => {
     const { error } = await supabase.functions.invoke("send-rfq-email", {
-      body: { rfqInviteId: inviteId, appUrl: window.location.origin },
+      body: { rfqInviteId: inviteId, appUrl: appUrl() },
     });
     if (error) toast({ title: "Email failed", description: error.message, variant: "destructive" });
     else toast({ title: "Email sent" });
@@ -446,7 +447,7 @@ function CompareDialog({
     const pending = ((quotes as any[]) || []).filter((q) => !q.submitted_at && q.status !== "Awarded");
     if (!pending.length) { toast({ title: "No pending vendors" }); return; }
     for (const inv of pending) {
-      try { await supabase.functions.invoke("send-rfq-email", { body: { rfqInviteId: inv.id, appUrl: window.location.origin } }); }
+      try { await supabase.functions.invoke("send-rfq-email", { body: { rfqInviteId: inv.id, appUrl: appUrl() } }); }
       catch (e) { console.error(e); }
     }
     toast({ title: `Reminder sent to ${pending.length} vendor(s)` });

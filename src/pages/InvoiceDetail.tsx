@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { ArrowLeft, FileText, Package, CreditCard, Eye, CheckCircle2, XCircle } from "lucide-react";
+import { ArrowLeft, FileText, Package, CreditCard, Eye, CheckCircle2, XCircle, KeyRound } from "lucide-react";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
@@ -267,6 +267,33 @@ export default function InvoiceDetail() {
           </TableBody>
         </Table>
       </Card>
+
+      {/* Software license details extracted from the invoice */}
+      {Array.isArray((invoice as any).software_license_details) && (invoice as any).software_license_details.length > 0 && (
+        <Card className="overflow-hidden">
+          <div className="flex items-center gap-2 p-4 border-b bg-muted/30">
+            <KeyRound className="h-5 w-5 text-primary" />
+            <h2 className="text-lg font-semibold">Software License Details</h2>
+            <Badge variant="outline" className="ml-auto">Extracted from invoice</Badge>
+          </div>
+          <div className="divide-y">
+            {(invoice as any).software_license_details.map((license: any, index: number) => (
+              <div key={`${license.product_name || "license"}-${index}`} className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
+                <div><span className="text-muted-foreground">Product</span><div className="font-medium">{license.product_name || "—"}</div></div>
+                <div><span className="text-muted-foreground">Publisher</span><div>{license.publisher || "—"}</div></div>
+                <div><span className="text-muted-foreground">License type</span><div>{license.license_type || "—"}</div></div>
+                <div><span className="text-muted-foreground">Seats / users</span><div>{license.seats_total ?? "—"}</div></div>
+                <div><span className="text-muted-foreground">Start date</span><div>{license.start_date || "—"}</div></div>
+                <div><span className="text-muted-foreground">Expiry / renewal</span><div>{license.expiry_date || "—"}</div></div>
+                <div><span className="text-muted-foreground">Support / subscription term</span><div>{license.support_term || "—"}</div></div>
+                <div><span className="text-muted-foreground">Line item cost</span><div>{license.cost != null ? `₹${Number(license.cost).toLocaleString()}` : "—"}</div></div>
+                <div className="sm:col-span-2 lg:col-span-3"><span className="text-muted-foreground">License key</span><div className="font-mono break-all">{license.license_key || "Not printed on invoice"}</div></div>
+              </div>
+            ))}
+          </div>
+          <p className="px-4 pb-4 text-xs text-muted-foreground">Extracted values should be checked against the invoice before adding the license to the managed license register.</p>
+        </Card>
+      )}
 
       {/* Linked Assets */}
       <Card className="overflow-hidden">

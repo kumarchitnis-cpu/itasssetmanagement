@@ -106,10 +106,11 @@ export function InvoiceUploadDialog({
       const invoiceNumber = responseData.parsedData?.invoice_number || 'Invoice number not found';
       const assetCreated = responseData.assetData ? ` • Asset auto-created (${responseData.parsedData?.make || ''} ${responseData.parsedData?.model || ''})` : '';
       const serialFound = responseData.parsedData?.serial_number ? 'Serial number detected and saved.' : 'No serial number detected in invoice.';
+      const licensesFound = Array.isArray(responseData.parsedData?.software_licenses) ? responseData.parsedData.software_licenses.length : 0;
 
       toast({ 
         title: "Invoice uploaded successfully",
-        description: `${invoiceNumber}${assetCreated} ${serialFound}`
+        description: `${invoiceNumber}${assetCreated} ${serialFound} ${licensesFound ? `${licensesFound} software license item(s) extracted.` : 'No software license items detected.'}`
       });
       // Refresh invoices list so other components (AssetDialog) see the new invoice
       try { queryClient.invalidateQueries({ queryKey: ["invoices"] }); } catch (e) { /* ignore */ }
@@ -145,6 +146,7 @@ export function InvoiceUploadDialog({
               <li>Vendor Name, Items, HSN, Qty, Price, Total</li>
               <li>Bank Details (Name, Account, IFSC, Branch)</li>
               <li>Asset details including Make, Model, Serial Number</li>
+              <li>Software product, publisher, key, license type, seats, dates, term, and cost</li>
             </ul>
           </div>
           <div>

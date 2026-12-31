@@ -2045,6 +2045,7 @@ export type Database = {
           quantity: number | null
           round_off: number
           serial_number: string | null
+          software_license_details: Json
           sgst_amount: number | null
           sgst_pct: number | null
           status: string | null
@@ -2099,6 +2100,7 @@ export type Database = {
           quantity?: number | null
           round_off?: number
           serial_number?: string | null
+          software_license_details?: Json
           sgst_amount?: number | null
           sgst_pct?: number | null
           status?: string | null
@@ -2152,6 +2154,7 @@ export type Database = {
           quantity?: number | null
           round_off?: number
           serial_number?: string | null
+          software_license_details?: Json
           sgst_amount?: number | null
           sgst_pct?: number | null
           status?: string | null

@@ -43,7 +43,8 @@ async function parseInvoiceWithAI(fileBase64: string): Promise<any> {
 - Round-off adjustment
 - Total Amount (the grand total / net payable amount)
 - Bank Details: Bank Name, Account Number, IFSC Code, Branch Name
-- Asset Details (if available): Make/Brand, Model, Serial Number`;
+- Asset Details (if available): Make/Brand, Model, Serial Number
+- Software license details for every software/license line item, when present: Product Name, Publisher, License Key or Activation Code, License Type/Plan, Number of Seats/Users, Start/Activation Date, Expiry/Renewal Date, Support/Subscription Term, and line item cost. Do not infer missing values; return an empty array when the invoice contains no software license.`;
 
   const response = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
     method: 'POST',
@@ -113,9 +114,29 @@ async function parseInvoiceWithAI(fileBase64: string): Promise<any> {
                 bank_branch: { type: 'string', description: 'Bank branch name' },
                 make: { type: 'string', description: 'Make/Brand of the asset' },
                 model: { type: 'string', description: 'Model of the asset' },
-                serial_number: { type: 'string', description: 'Serial number of the asset' }
+                serial_number: { type: 'string', description: 'Serial number of the asset' },
+                software_licenses: {
+                  type: 'array',
+                  description: 'Software license products explicitly listed on the invoice. Empty when none are present.',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      product_name: { type: 'string', description: 'Software product or plan name' },
+                      publisher: { type: 'string', description: 'Software publisher/vendor brand' },
+                      license_key: { type: 'string', description: 'Activation/license key exactly as printed, if present' },
+                      license_type: { type: 'string', description: 'Perpetual, subscription, volume, OEM, trial, or printed plan type' },
+                      seats_total: { type: 'integer', description: 'Number of users/seats/licenses purchased' },
+                      start_date: { type: 'string', description: 'License activation/start date in YYYY-MM-DD format' },
+                      expiry_date: { type: 'string', description: 'License expiry/end date in YYYY-MM-DD format' },
+                      support_term: { type: 'string', description: 'Printed subscription/support duration or renewal terms' },
+                      cost: { type: 'number', description: 'Invoice amount for this license line item' }
+                    },
+                    required: ['product_name'],
+                    additionalProperties: false
+                  }
+                }
               },
-              required: ['invoice_number'],
+              required: ['invoice_number', 'software_licenses'],
               additionalProperties: false
             }
           }
@@ -221,7 +242,8 @@ serve(async (req) => {
     // Parse invoice with AI using vision
     console.log('Parsing invoice with AI vision...');
     const parsedData = await parseInvoiceWithAI(base64File);
-    console.log('Parsed invoice data:', parsedData);
+    const { software_licenses: extractedLicenses = [], ...safeParsedData } = parsedData;
+    console.log('Parsed invoice data:', safeParsedData);
 
     // Find matching PO by po_number if provided (also resolves vendor_id)
     let po_id = null;
@@ -338,9 +360,14 @@ serve(async (req) => {
       make: parsedData.make || null,
       model: parsedData.model || null,
       serial_number: parsedData.serial_number || null,
+      software_license_details: Array.isArray(extractedLicenses) ? extractedLicenses : [],
     };
 
-    console.log('Creating invoice record:', invoiceData);
+    console.log('Creating invoice record:', {
+      invoice_number: invoiceData.invoice_number,
+      vendor_id: invoiceData.vendor_id,
+      software_license_count: invoiceData.software_license_details.length,
+    });
     const { data: invoiceRecord, error: insertError } = await supabaseClient
       .from('invoices')
       .insert([invoiceData])
@@ -443,7 +470,7 @@ serve(async (req) => {
       new_data: { 
         file_name: sanitizedFileName, 
         file_size: file.size,
-        parsed_data: parsedData
+        parsed_data: { ...safeParsedData, software_license_count: Array.isArray(extractedLicenses) ? extractedLicenses.length : 0 }
       },
     });
 

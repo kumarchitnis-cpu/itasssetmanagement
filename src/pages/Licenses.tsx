@@ -105,21 +105,24 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
   const [selectedLicenseIndex, setSelectedLicenseIndex] = useState("0");
   const [entryMode, setEntryMode] = useState<"choose" | "invoice" | "manual">("choose");
   const [hasFetchedInvoice, setHasFetchedInvoice] = useState(false);
+  const [fetchedItems, setFetchedItems] = useState<{ invoiceId: string; items: any[] } | null>(null);
+  const [fetchingInvoice, setFetchingInvoice] = useState(false);
   const { data: invoiceOptions = [], isLoading: invoicesLoading } = useQuery({
     queryKey: ["license-invoice-import-options"],
     enabled: open,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("invoices")
-        .select("id, invoice_number, invoice_date, vendor_name, vendor_id, po_id, software_license_details")
+        .select("id, invoice_number, invoice_date, vendor_name, vendor_id, po_id, invoice_file_url, software_license_details")
         .order("created_at", { ascending: false });
       if (error) throw error;
-      return (data || []).filter((invoice) => Array.isArray(invoice.software_license_details) && invoice.software_license_details.length > 0);
+      return data || [];
     },
   });
   const selectedInvoice = invoiceOptions.find((invoice: any) => invoice.id === selectedInvoiceId) as any;
-  const extractedLicenseItems = (selectedInvoice?.software_license_details || []) as any[];
-  const selectedExtractedLicense = extractedLicenseItems[Number(selectedLicenseIndex)];
+  const extractedLicenseItems = (fetchedItems?.invoiceId === selectedInvoiceId
+    ? fetchedItems.items
+    : selectedInvoice?.software_license_details || []) as any[];
   useMemo(() => {
     if (open) {
       setForm(lic || { status: "Active", seats_total: 1, seats_used: 0, license_type: "Subscription" });
@@ -127,14 +130,53 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
       setSelectedLicenseIndex("0");
       setEntryMode(lic ? "manual" : "choose");
       setHasFetchedInvoice(false);
+      setFetchedItems(null);
     }
   }, [open, lic]);
-  const fetchFromInvoice = () => {
-    if (!selectedInvoice || !selectedExtractedLicense) {
+  const fetchFromInvoice = async () => {
+    if (!selectedInvoice) {
+      toast({ title: "Select an invoice", variant: "destructive" });
+      return;
+    }
+    let items = extractedLicenseItems;
+    if (!items.length) {
+      setFetchingInvoice(true);
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) throw new Error("Please sign in again and retry.");
+        const request = new FormData();
+        request.append("action", "extract-software-license");
+        request.append("invoice_id", selectedInvoice.id);
+        const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/upload-invoice`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${session.access_token}` },
+          body: request,
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result?.error || "Unable to extract license details from invoice.");
+        items = Array.isArray(result.software_license_details) ? result.software_license_details : [];
+        setFetchedItems({ invoiceId: selectedInvoice.id, items });
+        setSelectedLicenseIndex("0");
+        if (!items.length) {
+          toast({ title: "No software license details found", description: "The selected invoice did not contain a recognizable software license item." });
+          return;
+        }
+        if (items.length > 1) {
+          toast({ title: "License items extracted", description: "Choose a license item, then click Use License Details." });
+          return;
+        }
+      } catch (error: any) {
+        toast({ title: "Invoice extraction failed", description: error.message, variant: "destructive" });
+        return;
+      } finally {
+        setFetchingInvoice(false);
+      }
+    }
+    const item = items[Number(selectedLicenseIndex)];
+    if (!item) {
       toast({ title: "Select an invoice license item", variant: "destructive" });
       return;
     }
-    const item = selectedExtractedLicense;
     const printedType = String(item.license_type || "").toLowerCase();
     const licenseType = ["Perpetual", "Subscription", "Volume", "OEM", "Trial"].find((type) => printedType.includes(type.toLowerCase())) || "Subscription";
     setForm((current: any) => ({
@@ -189,7 +231,7 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
                 <Select value={selectedInvoiceId} onValueChange={(value) => { setSelectedInvoiceId(value); setSelectedLicenseIndex("0"); setHasFetchedInvoice(false); }}>
                   <SelectTrigger><SelectValue placeholder={invoicesLoading ? "Loading invoices..." : "Choose invoice"} /></SelectTrigger>
                   <SelectContent>
-                    {invoiceOptions.map((invoice: any) => <SelectItem key={invoice.id} value={invoice.id}>{invoice.invoice_number} · {invoice.vendor_name || "Unknown vendor"}</SelectItem>)}
+                    {invoiceOptions.filter((invoice: any) => invoice.invoice_file_url).map((invoice: any) => <SelectItem key={invoice.id} value={invoice.id}>{invoice.invoice_number} · {invoice.vendor_name || "Unknown vendor"}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
@@ -200,10 +242,10 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
                 </Select>
               </div>}
             </div>
-            <Button type="button" variant="outline" size="sm" onClick={fetchFromInvoice} disabled={!selectedExtractedLicense}>
-              <FileInput className="mr-2 h-4 w-4" />Fetch License Details
+            <Button type="button" variant="outline" size="sm" onClick={fetchFromInvoice} disabled={!selectedInvoice || fetchingInvoice}>
+              <FileInput className="mr-2 h-4 w-4" />{fetchingInvoice ? "Extracting from Invoice..." : extractedLicenseItems.length ? "Use License Details" : "Extract License Details"}
             </Button>
-            {invoiceOptions.length === 0 && !invoicesLoading && <p className="text-xs text-muted-foreground">No uploaded invoices with extracted software license details were found.</p>}
+            {invoiceOptions.filter((invoice: any) => invoice.invoice_file_url).length === 0 && !invoicesLoading && <p className="text-xs text-muted-foreground">No uploaded invoice PDFs were found.</p>}
             <Button type="button" variant="ghost" size="sm" onClick={() => { setEntryMode("choose"); setHasFetchedInvoice(false); }}>Choose a different method</Button>
           </div>}
         {(lic || entryMode === "manual" || (entryMode === "invoice" && hasFetchedInvoice)) && <div className="grid grid-cols-2 gap-3">

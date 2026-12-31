@@ -207,7 +207,28 @@ serve(async (req) => {
     }
 
     const formData = await req.formData();
-    const file = formData.get('file') as File;
+    const invoiceId = String(formData.get('invoice_id') || '');
+    let file = formData.get('file') as File | null;
+
+    // Existing invoices can be re-scanned from their private storage object so
+    // license import also works for invoices uploaded before this extraction feature.
+    if (invoiceId && formData.get('action') === 'extract-software-license') {
+      const { data: existingInvoice, error: invoiceLookupError } = await supabaseClient
+        .from('invoices')
+        .select('id, invoice_file_url')
+        .eq('id', invoiceId)
+        .maybeSingle();
+      if (invoiceLookupError || !existingInvoice?.invoice_file_url) {
+        return new Response(JSON.stringify({ error: 'Invoice PDF was not found' }), {
+          status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        });
+      }
+      const { data: invoicePdf, error: downloadError } = await supabaseClient.storage
+        .from('invoices')
+        .download(existingInvoice.invoice_file_url);
+      if (downloadError || !invoicePdf) throw downloadError || new Error('Unable to read invoice PDF');
+      file = new File([invoicePdf], existingInvoice.invoice_file_url, { type: 'application/pdf' });
+    }
 
     if (!file) {
       return new Response(
@@ -244,6 +265,18 @@ serve(async (req) => {
     const parsedData = await parseInvoiceWithAI(base64File);
     const { software_licenses: extractedLicenses = [], ...safeParsedData } = parsedData;
     console.log('Parsed invoice data:', safeParsedData);
+
+    if (invoiceId && formData.get('action') === 'extract-software-license') {
+      const softwareLicenseDetails = Array.isArray(extractedLicenses) ? extractedLicenses : [];
+      const { error: updateError } = await supabaseClient
+        .from('invoices')
+        .update({ software_license_details: softwareLicenseDetails })
+        .eq('id', invoiceId);
+      if (updateError) throw updateError;
+      return new Response(JSON.stringify({ success: true, software_license_details: softwareLicenseDetails }), {
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
 
     // Find matching PO by po_number if provided (also resolves vendor_id)
     let po_id = null;

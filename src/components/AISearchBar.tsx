@@ -1,5 +1,5 @@
 import { Sparkles, Send, Bot, Square, ExternalLink, Receipt, FileText, Building2, Monitor, Ticket as TicketIcon, ShoppingCart } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
@@ -64,8 +64,35 @@ const citationRoute = (t: string, id: string) =>
     vendor: `/vendors/${id}`,
     asset: `/assets/${id}`,
     ticket: `/tickets`,
-    quotation: `/invoices`,
-    help_article: `/help`,
+    quotation: `/rfq`,
+    requisition: `/purchase-requisitions`,
+    rfq: `/rfq`,
+    grn: `/grn`,
+    prn: `/prn`,
+    software_license: `/licenses`,
+    contract: `/contracts`,
+    amc: `/amc`,
+    warranty: `/warranties`,
+    shipment: `/shipments`,
+    budget: `/budgets`,
+    warehouse: `/warehouses`,
+    inventory_item: `/inventory`,
+    payment: `/payments`,
+    maintenance: `/maintenance`,
+    credit_debit_note: `/credit-debit-notes`,
+    notification: `/notifications`,
+    stock_transfer: `/stock-ops`,
+    employee_asset: `/employee-assets`,
+    inventory_movement: `/inventory-history`,
+    cycle_count: `/inventory`,
+    asset_write_off: `/write-off`,
+    approval_policy: `/approval-policies`,
+    approval_delegation: `/approval-delegations`,
+    pr_template: `/pr-templates`,
+    audit_log: `/audit-logs`,
+    vendor_onboarding: `/vendor-onboarding`,
+    rfq_bid: `/rfq`,
+    help_article: `/help-articles`,
   })[t] ?? "/";
 
 // Renders markdown-style [label](/route) links inline as clickable chips.
@@ -111,6 +138,7 @@ function renderBody(
 
 export const AISearchBar = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -128,8 +156,18 @@ export const AISearchBar = () => {
           const token = data.session?.access_token;
           return token ? { Authorization: `Bearer ${token}` } : {};
         },
+        prepareSendMessagesRequest: ({ id, messages, trigger, messageId, body }) => ({
+          body: {
+            ...body,
+            id,
+            messages,
+            trigger,
+            messageId,
+            context: { route: location.pathname },
+          },
+        }),
       }),
-    [],
+    [location.pathname],
   );
 
   const { messages, sendMessage, status, stop, setMessages } = useChat({
@@ -176,7 +214,7 @@ export const AISearchBar = () => {
       >
         <Sparkles className="h-4 w-4 text-primary shrink-0" />
         <span className="flex-1 text-sm text-muted-foreground truncate">
-          Ask, navigate, or implement…
+          Ask across procurement, assets, and finance…
         </span>
         <span className="hidden sm:inline-flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted-foreground border rounded px-1.5 py-0.5 group-hover:border-primary/40">
           AI
@@ -233,7 +271,7 @@ export const AISearchBar = () => {
                   handleSend();
                 }
               }}
-              placeholder="Ask, navigate, or implement (e.g. 'open NetFlow analysis')…"
+              placeholder="Ask across tabs, trace linked records, or navigate (e.g. 'trace invoice INV-… to its PO and payment')…"
               className="flex-1 h-10 rounded-md border border-border/60 bg-secondary/30 px-3 text-sm outline-none focus:border-primary/50 placeholder:text-muted-foreground"
               disabled={isLoading}
             />

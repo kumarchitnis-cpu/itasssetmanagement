@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { supabase } from "@/integrations/supabase/client";
@@ -54,9 +54,9 @@ interface Thread {
 }
 
 const SAMPLE_PROMPTS = [
-  "Find all invoices that are still pending payment",
-  "Where is asset with serial number SN-",
-  "Show open IT tickets with high priority",
+  "Trace this invoice to its PO, GRN, payment, and assets",
+  "Which software licenses expire in the next 30 days?",
+  "Compare a requisition with its RFQ bids and purchase order",
 ];
 
 const META_RE = /<meta>([\s\S]*?)<\/meta>/;
@@ -104,10 +104,39 @@ const citationRoute = (t: string, id: string) =>
     vendor: `/vendors/${id}`,
     asset: `/assets/${id}`,
     ticket: `/tickets`,
-    quotation: `/invoices`,
+    quotation: `/rfq`,
+    requisition: `/purchase-requisitions`,
+    rfq: `/rfq`,
+    grn: `/grn`,
+    prn: `/prn`,
+    software_license: `/licenses`,
+    contract: `/contracts`,
+    amc: `/amc`,
+    warranty: `/warranties`,
+    shipment: `/shipments`,
+    budget: `/budgets`,
+    warehouse: `/warehouses`,
+    inventory_item: `/inventory`,
+    payment: `/payments`,
+    maintenance: `/maintenance`,
+    credit_debit_note: `/credit-debit-notes`,
+    notification: `/notifications`,
+    stock_transfer: `/stock-ops`,
+    employee_asset: `/employee-assets`,
+    inventory_movement: `/inventory-history`,
+    cycle_count: `/inventory`,
+    asset_write_off: `/write-off`,
+    approval_policy: `/approval-policies`,
+    approval_delegation: `/approval-delegations`,
+    pr_template: `/pr-templates`,
+    audit_log: `/audit-logs`,
+    vendor_onboarding: `/vendor-onboarding`,
+    rfq_bid: `/rfq`,
+    help_article: `/help-articles`,
   })[t] ?? "/";
 
 export default function Assistant() {
+  const location = useLocation();
   const { threadId } = useParams<{ threadId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -195,10 +224,10 @@ export default function Assistant() {
           return token ? { Authorization: `Bearer ${token}` } : {};
         },
         prepareSendMessagesRequest: ({ id, messages, trigger, messageId, body }) => ({
-          body: { ...body, id, threadId: id, messages, trigger, messageId },
+          body: { ...body, id, threadId: id, messages, trigger, messageId, context: { route: location.pathname } },
         }),
       }),
-    [],
+    [location.pathname],
   );
 
   const ready = !!threadId && loadedMessages !== null && !!accessToken;

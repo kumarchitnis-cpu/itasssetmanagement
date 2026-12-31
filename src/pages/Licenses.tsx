@@ -103,6 +103,8 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
   const [form, setForm] = useState<any>({ status: "Active", seats_total: 1, seats_used: 0 });
   const [selectedInvoiceId, setSelectedInvoiceId] = useState("");
   const [selectedLicenseIndex, setSelectedLicenseIndex] = useState("0");
+  const [entryMode, setEntryMode] = useState<"choose" | "invoice" | "manual">("choose");
+  const [hasFetchedInvoice, setHasFetchedInvoice] = useState(false);
   const { data: invoiceOptions = [], isLoading: invoicesLoading } = useQuery({
     queryKey: ["license-invoice-import-options"],
     enabled: open,
@@ -123,6 +125,8 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
       setForm(lic || { status: "Active", seats_total: 1, seats_used: 0, license_type: "Subscription" });
       setSelectedInvoiceId("");
       setSelectedLicenseIndex("0");
+      setEntryMode(lic ? "manual" : "choose");
+      setHasFetchedInvoice(false);
     }
   }, [open, lic]);
   const fetchFromInvoice = () => {
@@ -149,6 +153,7 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
       notes: [item.support_term ? `Support / subscription term: ${item.support_term}` : "", `Imported from invoice ${selectedInvoice.invoice_number}`]
         .filter(Boolean).join("\n"),
     }));
+    setHasFetchedInvoice(true);
     toast({ title: "License details fetched", description: `Fields filled from invoice ${selectedInvoice.invoice_number}. Review before saving.` });
   };
   const save = async () => {
@@ -165,12 +170,23 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>{lic ? "Edit License" : "New License"}</DialogTitle></DialogHeader>
-        <div className="grid grid-cols-2 gap-3">
-          {!lic && <div className="col-span-2 rounded-lg border bg-muted/30 p-3 space-y-3">
+        {!lic && entryMode === "choose" ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-2">
+            <button type="button" onClick={() => setEntryMode("invoice")} className="rounded-lg border p-5 text-left hover:border-primary hover:bg-muted/40 transition-colors">
+              <div className="flex items-center gap-2 font-semibold"><FileInput className="h-5 w-5 text-primary" />Select from Invoice</div>
+              <p className="mt-2 text-sm text-muted-foreground">Choose an uploaded invoice and fetch its extracted software license details.</p>
+            </button>
+            <button type="button" onClick={() => setEntryMode("manual")} className="rounded-lg border p-5 text-left hover:border-primary hover:bg-muted/40 transition-colors">
+              <div className="flex items-center gap-2 font-semibold"><Plus className="h-5 w-5 text-primary" />Manual Entry</div>
+              <p className="mt-2 text-sm text-muted-foreground">Enter the software license details yourself.</p>
+            </button>
+          </div>
+        ) : <>
+        {!lic && entryMode === "invoice" && <div className="rounded-lg border bg-muted/30 p-3 space-y-3">
             <div className="flex items-center gap-2 text-sm font-medium"><FileInput className="h-4 w-4" />Fetch details from uploaded invoice</div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1"><Label>Invoice</Label>
-                <Select value={selectedInvoiceId} onValueChange={(value) => { setSelectedInvoiceId(value); setSelectedLicenseIndex("0"); }}>
+                <Select value={selectedInvoiceId} onValueChange={(value) => { setSelectedInvoiceId(value); setSelectedLicenseIndex("0"); setHasFetchedInvoice(false); }}>
                   <SelectTrigger><SelectValue placeholder={invoicesLoading ? "Loading invoices..." : "Choose invoice"} /></SelectTrigger>
                   <SelectContent>
                     {invoiceOptions.map((invoice: any) => <SelectItem key={invoice.id} value={invoice.id}>{invoice.invoice_number} · {invoice.vendor_name || "Unknown vendor"}</SelectItem>)}
@@ -178,7 +194,7 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
                 </Select>
               </div>
               {extractedLicenseItems.length > 1 && <div className="space-y-1"><Label>License item</Label>
-                <Select value={selectedLicenseIndex} onValueChange={setSelectedLicenseIndex}>
+                <Select value={selectedLicenseIndex} onValueChange={(value) => { setSelectedLicenseIndex(value); setHasFetchedInvoice(false); }}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>{extractedLicenseItems.map((item: any, index: number) => <SelectItem key={`${item.product_name || "license"}-${index}`} value={String(index)}>{item.product_name || `License item ${index + 1}`}</SelectItem>)}</SelectContent>
                 </Select>
@@ -188,7 +204,10 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
               <FileInput className="mr-2 h-4 w-4" />Fetch License Details
             </Button>
             {invoiceOptions.length === 0 && !invoicesLoading && <p className="text-xs text-muted-foreground">No uploaded invoices with extracted software license details were found.</p>}
+            <Button type="button" variant="ghost" size="sm" onClick={() => { setEntryMode("choose"); setHasFetchedInvoice(false); }}>Choose a different method</Button>
           </div>}
+        {(lic || entryMode === "manual" || (entryMode === "invoice" && hasFetchedInvoice)) && <div className="grid grid-cols-2 gap-3">
+          {!lic && entryMode === "manual" && <div className="col-span-2"><Button type="button" variant="ghost" size="sm" onClick={() => setEntryMode("choose")}>Choose a different method</Button></div>}
           <div className="col-span-2"><Label>Product Name *</Label><Input value={form.product_name || ""} onChange={(e) => setForm({ ...form, product_name: e.target.value })} /></div>
           <div><Label>Publisher</Label><Input value={form.publisher || ""} onChange={(e) => setForm({ ...form, publisher: e.target.value })} placeholder="Microsoft, Adobe..." /></div>
           <div><Label>Type</Label>
@@ -212,7 +231,8 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
           <div className="col-span-2"><Label>License Key</Label><Input value={form.license_key || ""} onChange={(e) => setForm({ ...form, license_key: e.target.value })} /></div>
           <div className="col-span-2"><Label>Notes</Label><Textarea value={form.notes || ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
         </div>
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button onClick={save}>Save</Button></DialogFooter>
+        </>}
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>{(lic || entryMode === "manual" || hasFetchedInvoice) && <Button onClick={save}>Save</Button>}</DialogFooter>
       </DialogContent>
     </Dialog>
   );

@@ -43,7 +43,7 @@ Deno.serve(async (req) => {
     // Load parent RFQ
     const { data: rfq } = await supabase
       .from("rfqs")
-      .select("id, rfq_number, title, description, deadline, status, is_awarded")
+      .select("id, rfq_number, title, description, deadline, status, is_awarded, event_type, current_round, sealed_bidding")
       .eq("id", invite.rfq_id)
       .maybeSingle();
 
@@ -70,6 +70,9 @@ Deno.serve(async (req) => {
     }
 
     if (req.method === "POST") {
+      if (rfq.deadline && rfq.deadline < new Date().toISOString().slice(0, 10)) {
+        return json({ error: "The submission deadline has passed" }, 410);
+      }
       const body = await req.json();
       const {
         submitted_by_name,
@@ -87,15 +90,22 @@ Deno.serve(async (req) => {
       if (!submitted_by_name || !submitted_by_email) {
         return json({ error: "Name and email are required" }, 400);
       }
+      if (rfq.event_type === "RFI" && !String(technical_notes || notes || "").trim()) {
+        return json({ error: "An information response is required for this RFI" }, 400);
+      }
+      if (rfq.event_type !== "RFI" && !(Number(total_quote) > 0)) {
+        return json({ error: "A positive commercial quote is required" }, 400);
+      }
 
       const nextVersion = (invite.version || 0) + 1;
 
       // Snapshot BEFORE update for history
-      await supabase.from("rfq_quote_versions").insert({
+      const { error: versionError } = await supabase.from("rfq_quote_versions").insert({
         rfq_id: rfq.id,
         rfq_vendor_id: invite.id,
         vendor_id: invite.vendor_id,
         version: nextVersion,
+        round_number: rfq.current_round || 1,
         submitted_by_name,
         submitted_by_email,
         snapshot: {
@@ -107,11 +117,13 @@ Deno.serve(async (req) => {
           commercial_terms,
           notes,
           lines,
+          round_number: rfq.current_round || 1,
         },
       });
+      if (versionError) throw versionError;
 
       // Update the invite row
-      await supabase
+      const { error: inviteUpdateError } = await supabase
         .from("rfq_vendors")
         .update({
           status: "Responded",
@@ -127,16 +139,19 @@ Deno.serve(async (req) => {
           commercial_terms: commercial_terms ?? null,
           notes: notes ?? null,
           version: nextVersion,
+          round_number: rfq.current_round || 1,
         })
         .eq("id", invite.id);
+      if (inviteUpdateError) throw inviteUpdateError;
 
       // Replace per-vendor line rows
-      if (Array.isArray(lines) && lines.length) {
-        await supabase
+      if (Array.isArray(lines)) {
+        const { error: deleteLinesError } = await supabase
           .from("rfq_line_items")
           .delete()
           .eq("rfq_id", rfq.id)
           .eq("vendor_id", invite.vendor_id);
+        if (deleteLinesError) throw deleteLinesError;
 
         const rows = lines.map((l: any) => ({
           rfq_id: rfq.id,
@@ -150,12 +165,17 @@ Deno.serve(async (req) => {
           unit_price: l.quoted_unit_price ?? null,
           lead_time_days: l.quoted_lead_time_days ?? null,
         }));
-        if (rows.length) await supabase.from("rfq_line_items").insert(rows);
+        if (rows.length) {
+          const { error: insertLinesError } = await supabase.from("rfq_line_items").insert(rows);
+          if (insertLinesError) throw insertLinesError;
+        }
       }
 
       // Mark parent RFQ as "Responses In" if still open
       if (rfq.status === "Sent") {
-        await supabase.from("rfqs").update({ status: "Responses In" }).eq("id", rfq.id);
+        const { error: statusError } = await supabase.from("rfqs")
+          .update({ status: "Responses In" }).eq("id", rfq.id);
+        if (statusError) throw statusError;
       }
 
       return json({ ok: true, version: nextVersion });

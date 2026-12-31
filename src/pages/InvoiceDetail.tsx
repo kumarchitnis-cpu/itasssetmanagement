@@ -14,6 +14,7 @@ import { InvoicePdfPreviewDialog } from "@/components/InvoicePdfPreviewDialog";
 import { findBestVendorMatch } from "@/lib/vendorMatch";
 import { useUserRole } from "@/hooks/useUserRole";
 import { toast } from "@/hooks/use-toast";
+import { getInvoiceApprovalBlockReason } from "@/lib/invoiceApproval";
 
 export default function InvoiceDetail() {
   const { id } = useParams<{ id: string }>();
@@ -64,7 +65,7 @@ export default function InvoiceDetail() {
     enabled: !!id,
   });
 
-  const { data: match } = useQuery({
+  const { data: match, isLoading: isMatchLoading } = useQuery({
     queryKey: ["three-way-match-invoice", invoice?.po_id],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -89,8 +90,18 @@ export default function InvoiceDetail() {
   const totalPaid = (payments || []).reduce((s, p) => s + Number(p.payment_amount || 0), 0);
   const total = Number(invoice.total_amount || 0);
   const approvalStatus = (invoice as any).approval_status || "pending";
+  const approvalBlockReason = getInvoiceApprovalBlockReason({
+    isDuplicate: !!invoice.duplicate_of_invoice_id,
+    purchaseOrderId: invoice.po_id,
+    matchStatus: match?.match_status,
+    matchLoading: isMatchLoading,
+  });
 
   const submitApproval = async (decision: "approved" | "rejected") => {
+    if (decision === "approved" && approvalBlockReason) {
+      toast({ title: "Approval blocked", description: approvalBlockReason, variant: "destructive" });
+      return;
+    }
     setSubmitting(true);
     const { data: { user } } = await supabase.auth.getUser();
     const { error } = await supabase
@@ -140,6 +151,7 @@ export default function InvoiceDetail() {
             <h3 className="font-semibold">Invoice Approval</h3>
             <span className="text-sm text-muted-foreground">Review and approve or reject this invoice.</span>
           </div>
+          {approvalBlockReason && <p className="text-sm text-destructive">{approvalBlockReason}</p>}
           <Textarea
             placeholder="Approval / rejection notes (optional)"
             value={approvalNotes}
@@ -147,7 +159,7 @@ export default function InvoiceDetail() {
             rows={2}
           />
           <div className="flex gap-2">
-            <Button onClick={() => submitApproval("approved")} disabled={submitting} className="bg-green-600 hover:bg-green-700">
+            <Button onClick={() => submitApproval("approved")} disabled={submitting || !!approvalBlockReason} className="bg-green-600 hover:bg-green-700">
               <CheckCircle2 className="h-4 w-4 mr-1" /> Approve
             </Button>
             <Button onClick={() => submitApproval("rejected")} disabled={submitting} variant="destructive">
@@ -208,15 +220,21 @@ export default function InvoiceDetail() {
         <Card className="p-4 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-semibold">Three-way match</h2>
+            {(invoice as any).payment_hold && <Badge variant="destructive">Payment hold</Badge>}
             <Badge variant={match?.match_status === "Matched" ? "default" : "outline"}>
               {match?.match_status || "Loading"}
             </Badge>
           </div>
-          <p className="text-sm text-muted-foreground">Purchase order, accepted goods receipts, and invoices for this PO.</p>
+          {match?.invoice_vendor_mismatch && <p className="text-sm text-destructive">The invoice vendor does not match the purchase-order vendor.</p>}
+          <p className="text-sm text-muted-foreground">Purchase order, accepted receipts, invoice quantities, taxable values, and GST totals.</p>
+          {(invoice as any).match_exception_reason && <p className="text-sm text-amber-700 dark:text-amber-300">{(invoice as any).match_exception_reason}</p>}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
             <div><span className="text-muted-foreground">PO total</span><div className="font-medium">₹{Number(match?.po_total || 0).toLocaleString()}</div></div>
             <div><span className="text-muted-foreground">Accepted GRN value</span><div className="font-medium">₹{Number(match?.grn_accepted_value || 0).toLocaleString()}</div></div>
+            <div><span className="text-muted-foreground">Invoice taxable subtotal</span><div className="font-medium">₹{Number(match?.invoice_match_value || 0).toLocaleString()}</div></div>
             <div><span className="text-muted-foreground">Invoice total</span><div className="font-medium">₹{Number(match?.invoice_total || 0).toLocaleString()}</div></div>
+            <div><span className="text-muted-foreground">GST / freight</span><div className="font-medium">₹{Number(match?.invoice_tax_total || 0).toLocaleString()} / ₹{Number(match?.invoice_freight_total || 0).toLocaleString()}</div></div>
+            <div><span className="text-muted-foreground">Invoice tax variance</span><div className="font-medium">₹{Number(match?.invoice_tax_variance || 0).toFixed(2)}</div></div>
           </div>
         </Card>
       )}

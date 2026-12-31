@@ -22,7 +22,6 @@ import {
   Building2,
   AlertTriangle,
   Boxes,
-  Lock as LockIcon,
 } from "lucide-react";
 import { setRememberSession, supabase } from "@/integrations/supabase/client";
 import { appUrl } from "@/lib/appUrl";
@@ -85,8 +84,6 @@ const KPIS = [
   { icon: BadgeCheck, label: "Warranty", value: "Tracked" },
   { icon: AlertTriangle, label: "Audit Trail", value: "Enabled" },
 ];
-
-const SECURITY_BADGES = ["RLS Protected", "Role Based", "Audit Logged", "Session Secured"];
 
 function getErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
@@ -522,12 +519,25 @@ export default function Auth() {
     }
   };
 
-  const handleUnsupportedSSO = (name: string) => {
-    toast({
-      title: `${name} SSO`,
-      description:
-        "This provider requires additional enterprise configuration. Contact your administrator.",
-    });
+  const handleEnterpriseSSO = async () => {
+    const domain = email.trim().toLowerCase().split("@")[1];
+    if (!domain || !domain.includes(".")) {
+      toast({ title: "Enter your work email", description: "We use its domain to find your configured company identity provider.", variant: "destructive" });
+      return;
+    }
+    try {
+      setOauthLoading("sso");
+      const { data, error } = await supabase.auth.signInWithSSO({
+        domain,
+        options: { redirectTo: appUrl(nextPath) },
+      });
+      if (error) throw error;
+      if (data?.url) window.location.assign(data.url);
+    } catch (error: unknown) {
+      toast({ title: "Company SSO unavailable", description: getErrorMessage(error, "This email domain has no enterprise identity provider configured."), variant: "destructive" });
+    } finally {
+      setOauthLoading(null);
+    }
   };
 
   return (
@@ -822,41 +832,18 @@ export default function Auth() {
                   <Button
                     type="button"
                     variant="outline"
-                    className="h-10 justify-start gap-2 bg-background/60"
-                    onClick={() => handleUnsupportedSSO("Okta")}
-                    aria-label="Sign in with Okta"
+                    className="h-10 justify-start gap-2 bg-background/60 col-span-2"
+                    onClick={handleEnterpriseSSO}
+                    disabled={!!oauthLoading}
+                    aria-label="Sign in with company single sign-on"
                   >
-                    <span className="w-4 h-4 rounded-full border-2 border-[#007DC1]" aria-hidden="true" />
-                    <span className="text-xs font-medium">Okta</span>
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="h-10 justify-start gap-2 bg-background/60"
-                    onClick={() => handleUnsupportedSSO("LDAP / Active Directory")}
-                    aria-label="Sign in with LDAP or Active Directory"
-                  >
-                    <Network className="w-4 h-4 text-blue-600" aria-hidden="true" />
-                    <span className="text-xs font-medium">LDAP / AD</span>
+                    {oauthLoading === "sso" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Network className="w-4 h-4 text-blue-600" aria-hidden="true" />}
+                    <span className="text-xs font-medium">Company SSO (Okta / Entra)</span>
                   </Button>
                 </div>
               </>
             )}
 
-            {/* Security badges */}
-            <div className="mt-6 pt-4 border-t border-border/50">
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
-                {SECURITY_BADGES.map((b) => (
-                  <span
-                    key={b}
-                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
-                  >
-                    <LockIcon className="w-2.5 h-2.5" aria-hidden="true" />
-                    {b}
-                  </span>
-                ))}
-              </div>
-            </div>
           </div>
 
           <p className="mt-4 text-center text-[11px] text-muted-foreground">

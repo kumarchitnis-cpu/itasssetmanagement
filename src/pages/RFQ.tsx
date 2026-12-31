@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Plus, Send, Award, GitCompare, Copy, Mail, History, LinkIcon, Trash2, Download, BellRing } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
+import { canReviewSourcingResponses } from "@/lib/sourcing";
 
 const genToken = () =>
   (crypto.randomUUID?.() || Math.random().toString(36).slice(2)) + "-" + Date.now().toString(36);
@@ -126,7 +127,7 @@ function RFQDialog({ open, onOpenChange, rfq, onSuccess }: { open: boolean; onOp
           .select("*").eq("rfq_id", rfq.id).is("vendor_id", null).order("created_at");
         setLines(((li as any[]) || []).map((l) => ({ ...l })));
       } else {
-        setForm({ status: "Draft" });
+        setForm({ status: "Draft", event_type: "RFQ", current_round: 1, sealed_bidding: false });
         setSelectedVendors([]); setInvites([]);
         setLines([{ item_description: "", quantity: 1 }]);
       }
@@ -138,12 +139,33 @@ function RFQDialog({ open, onOpenChange, rfq, onSuccess }: { open: boolean; onOp
 
   const save = async (sendNow = false) => {
     if (!form.title) { toast({ title: "Title required", variant: "destructive" }); return; }
+    const currentRound = Number(form.current_round);
+    if (!Number.isInteger(currentRound) || currentRound < 1) {
+      toast({ title: "Invalid sourcing round", description: "Round must be a positive whole number.", variant: "destructive" });
+      return;
+    }
+    const existingRound = Number(rfq?.current_round) || 1;
+    if (rfq?.id && (currentRound < existingRound || currentRound > existingRound + 1)) {
+      toast({ title: "Invalid sourcing round", description: "Keep the current round or advance exactly one round at a time.", variant: "destructive" });
+      return;
+    }
+    if (currentRound > existingRound && form.deadline && form.deadline < new Date().toISOString().slice(0, 10)) {
+      toast({ title: "New round needs an open deadline", description: "Set a future response deadline before advancing the round.", variant: "destructive" });
+      return;
+    }
+    if (form.sealed_bidding && !form.deadline) {
+      toast({ title: "Deadline required", description: "Sealed events need a deadline before bids can be hidden and released.", variant: "destructive" });
+      return;
+    }
     setSaving(true);
     try {
       const status = sendNow ? "Sent" : form.status || "Draft";
       let id = rfq?.id;
       const payload: any = {
         title: form.title,
+        event_type: form.event_type || "RFQ",
+        current_round: currentRound,
+        sealed_bidding: !!form.sealed_bidding,
         description: form.description || null,
         deadline: form.deadline || null,
         pr_id: form.pr_id || null,
@@ -250,8 +272,30 @@ function RFQDialog({ open, onOpenChange, rfq, onSuccess }: { open: boolean; onOp
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
-        <DialogHeader><DialogTitle>{rfq ? `Edit ${rfq.rfq_number}` : "New RFQ"}</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{rfq ? `Edit ${rfq.rfq_number}` : "New sourcing event"}</DialogTitle></DialogHeader>
         <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label>Event type</Label>
+              <Select value={form.event_type || "RFQ"} onValueChange={(v) => setForm({ ...form, event_type: v, is_reverse_auction: v === "RFI" ? false : form.is_reverse_auction })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="RFI">RFI — information request</SelectItem>
+                  <SelectItem value="RFP">RFP — proposal request</SelectItem>
+                  <SelectItem value="RFQ">RFQ — quotation request</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div><Label>Current round</Label>
+              <Input type="number" min="1" step="1" value={form.current_round || 1}
+                onChange={(e) => setForm({ ...form, current_round: e.target.value })} />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={!!form.sealed_bidding}
+            disabled={!form.deadline}
+              onChange={(e) => setForm({ ...form, sealed_bidding: e.target.checked })} />
+            Hide submitted bids from evaluators until the deadline
+          </label>
           <div><Label>Title *</Label>
             <Input value={form.title || ""} onChange={(e) => setForm({ ...form, title: e.target.value })} />
           </div>
@@ -396,6 +440,25 @@ function CompareDialog({
         .eq("rfq_id", rfqId)).data || [],
   });
 
+  const { data: event } = useQuery({
+    queryKey: ["rfq-event-settings", rfqId],
+    queryFn: async () => {
+      const { data, error } = await (supabase as any).from("rfqs")
+        .select("event_type, current_round, sealed_bidding, deadline, status, award_justification")
+        .eq("id", rfqId).single();
+      if (error) throw error;
+      return data;
+    },
+    refetchInterval: 30_000,
+  });
+
+  const reviewUnsealed = !!event && canReviewSourcingResponses(event);
+
+  useEffect(() => {
+    if (reviewUnsealed) void refetch();
+    if (event?.event_type === "RFI") setTab("technical");
+  }, [reviewUnsealed, event?.event_type, refetch]);
+
   const { data: lineQuotes } = useQuery({
     queryKey: ["rfq-line-quotes", rfqId],
     queryFn: async () =>
@@ -405,16 +468,22 @@ function CompareDialog({
   });
 
   const award = async (vendorId: string, inviteId: string) => {
-    await supabase.from("rfqs" as any).update({
-      status: "Awarded", awarded_vendor_id: vendorId, awarded_at: new Date().toISOString(), is_awarded: true,
+    if (event?.event_type === "RFI") return;
+    const justification = window.prompt("Enter the award justification (required):")?.trim();
+    if (!justification) return;
+    const { error: awardError } = await (supabase as any).from("rfqs").update({
+      status: "Awarded", awarded_vendor_id: vendorId, awarded_at: new Date().toISOString(),
+      is_awarded: true, award_justification: justification,
     }).eq("id", rfqId);
-    await supabase.from("rfq_vendors" as any).update({ status: "Awarded" }).eq("id", inviteId);
-    toast({ title: "Vendor awarded" });
+    if (awardError) return toast({ title: "Award failed", description: awardError.message, variant: "destructive" });
+    const { error: inviteError } = await (supabase as any).from("rfq_vendors").update({ status: "Awarded" }).eq("id", inviteId);
+    if (inviteError) return toast({ title: "Vendor award status failed", description: inviteError.message, variant: "destructive" });
+    toast({ title: "Vendor awarded", description: justification });
     onAwarded(); onOpenChange(false);
   };
 
-  const responded = ((quotes as any[]) || []).filter((q) => q.total_quote != null);
-  const totals = responded.map((q) => Number(q.total_quote));
+  const responded = ((quotes as any[]) || []).filter((q) => q.submitted_at || Number(q.total_quote) > 0);
+  const totals = responded.map((q) => Number(q.total_quote)).filter((total) => total > 0);
   const leads = responded.map((q) => Number(q.delivery_days || Infinity));
   const warranties = responded.map((q) => Number(q.warranty_months || 0));
   const lowestTotal = totals.length ? Math.min(...totals) : Infinity;
@@ -455,7 +524,18 @@ function CompareDialog({
 
   const exportCsv = () => {
     const rows: string[][] = [];
-    rows.push(["Vendor", "Status", "Total", "Delivery (days)", "Warranty (mo)", "Payment terms", "Commercial terms", "Technical notes", "Score"]);
+    if (event?.event_type === "RFI") {
+      rows.push(["Vendor", "Status", "Round", "Technical response"]);
+      for (const q of sorted) {
+        rows.push([
+          q.vendors?.vendor_name || "",
+          q.status || "",
+          q.round_number ?? "",
+          (q.technical_notes || q.notes || "").replace(/\n/g, " "),
+        ]);
+      }
+    } else {
+      rows.push(["Vendor", "Status", "Total", "Delivery (days)", "Warranty (mo)", "Payment terms", "Commercial terms", "Technical notes", "Score"]);
     for (const q of sorted) {
       rows.push([
         q.vendors?.vendor_name || "",
@@ -468,6 +548,7 @@ function CompareDialog({
         (q.technical_notes || "").replace(/\n/g, " "),
         scoreOf(q).toFixed(1),
       ]);
+    }
     }
     const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
@@ -487,25 +568,29 @@ function CompareDialog({
       <DialogContent className="max-w-6xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <DialogTitle>Vendor Quote Comparison</DialogTitle>
+            <DialogTitle>Sourcing Response Evaluation</DialogTitle>
+            <div className="text-sm text-muted-foreground">
+              {event?.event_type || "RFQ"} · Round {event?.current_round || 1}
+              {event?.award_justification ? ` · Award rationale: ${event.award_justification}` : ""}
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant={tab === "commercial" ? "default" : "outline"} onClick={() => setTab("commercial")}>Commercial</Button>
               <Button size="sm" variant={tab === "technical" ? "default" : "outline"} onClick={() => setTab("technical")}>Technical</Button>
-              <Button size="sm" variant={tab === "lineitems" ? "default" : "outline"} onClick={() => setTab("lineitems")}>Per line-item</Button>
-              <Button size="sm" variant={tab === "score" ? "default" : "outline"} onClick={() => setTab("score")}>Score</Button>
+              {event?.event_type !== "RFI" && <Button size="sm" variant={tab === "lineitems" ? "default" : "outline"} onClick={() => setTab("lineitems")}>Per line-item</Button>}
+              {event?.event_type !== "RFI" && <Button size="sm" variant={tab === "score" ? "default" : "outline"} onClick={() => setTab("score")}>Score</Button>}
               <Button size="sm" variant="outline" onClick={sendReminders}>
                 <BellRing className="w-3 h-3 mr-1" /> Remind pending
               </Button>
-              <Button size="sm" variant="outline" onClick={exportCsv}>
+              <Button size="sm" variant="outline" onClick={exportCsv} disabled={!event || !reviewUnsealed}>
                 <Download className="w-3 h-3 mr-1" /> Export CSV
               </Button>
-              {tab === "score" ? (
-                <Button size="sm" onClick={autoSelectBestScore}>
+              {event?.event_type !== "RFI" && tab === "score" ? (
+                <Button size="sm" onClick={autoSelectBestScore} disabled={!reviewUnsealed}>
                   <Award className="w-3 h-3 mr-1" /> Auto-award best score
                 </Button>
-              ) : (
+              ) : event?.event_type !== "RFI" && (
                 lowestTotal !== Infinity && (
-                  <Button size="sm" onClick={autoSelectLowest}>
+                  <Button size="sm" onClick={autoSelectLowest} disabled={!reviewUnsealed}>
                     <Award className="w-3 h-3 mr-1" /> Auto-award lowest
                   </Button>
                 )
@@ -514,7 +599,19 @@ function CompareDialog({
           </div>
         </DialogHeader>
 
-        {tab === "score" && (
+        {!event ? (
+          <div className="rounded-md border bg-muted/30 p-4 text-sm">Loading event access settings…</div>
+        ) : event.sealed_bidding && !reviewUnsealed ? (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
+            Sealed responses are hidden until the event deadline ({event.deadline || "not set"}). Evaluators can review bids after the deadline.
+          </div>
+        ) : event?.event_type === "RFI" ? (
+          <div className="rounded-md border bg-muted/30 p-4 text-sm">
+            RFI responses are informational; commercial scoring and supplier award are disabled for this event.
+          </div>
+        ) : null}
+
+        {event?.event_type !== "RFI" && tab === "score" && reviewUnsealed && (
           <div className="grid grid-cols-3 gap-3 p-3 bg-muted/30 rounded mb-2 text-sm">
             <div>
               <Label className="text-xs">Price weight ({weights.price}%)</Label>
@@ -534,7 +631,7 @@ function CompareDialog({
           </div>
         )}
 
-        {tab === "lineitems" ? (
+        {!event || (event.sealed_bidding && !reviewUnsealed) ? null : tab === "lineitems" ? (
           <div className="overflow-x-auto">
             <Table>
               <TableHeader>
@@ -580,7 +677,8 @@ function CompareDialog({
                 <TableRow>
                   <TableHead>Vendor</TableHead>
                   <TableHead>Status</TableHead>
-                  {tab === "commercial" && (
+                  <TableHead>Round</TableHead>
+                  {tab === "commercial" && event?.event_type !== "RFI" && (
                     <>
                       <TableHead>Total ₹</TableHead>
                       <TableHead>Payment terms</TableHead>
@@ -594,7 +692,7 @@ function CompareDialog({
                       <TableHead>Technical notes</TableHead>
                     </>
                   )}
-                  {tab === "score" && (
+                  {tab === "score" && event.event_type !== "RFI" && (
                     <>
                       <TableHead>Total ₹</TableHead>
                       <TableHead>Lead</TableHead>
@@ -620,7 +718,8 @@ function CompareDialog({
                         {q.version > 1 && <Badge variant="outline" className="ml-2">v{q.version}</Badge>}
                       </TableCell>
                       <TableCell><Badge variant="outline">{q.status}</Badge></TableCell>
-                      {tab === "commercial" && (
+                      <TableCell>{q.round_number ?? 1}</TableCell>
+                      {tab === "commercial" && event?.event_type !== "RFI" && (
                         <>
                           <TableCell className={isLow ? "font-semibold text-emerald-700" : ""}>
                             {q.total_quote != null ? `₹${Number(q.total_quote).toLocaleString()}` : "—"}
@@ -641,7 +740,7 @@ function CompareDialog({
                           <TableCell className="max-w-[260px] truncate" title={q.technical_notes || ""}>{q.technical_notes || "—"}</TableCell>
                         </>
                       )}
-                      {tab === "score" && (
+                      {tab === "score" && event.event_type !== "RFI" && (
                         <>
                           <TableCell>{q.total_quote != null ? `₹${Number(q.total_quote).toLocaleString()}` : "—"}</TableCell>
                           <TableCell>{q.delivery_days ?? "—"}</TableCell>
@@ -662,9 +761,11 @@ function CompareDialog({
                             <History className="w-3 h-3 mr-1" /> History
                           </Button>
                         )}
-                        <Button size="sm" onClick={() => award(q.vendor_id, q.id)} disabled={!q.total_quote}>
-                          <Award className="w-3 h-3 mr-1" /> Award
-                        </Button>
+                        {event && event.event_type !== "RFI" && (
+                          <Button size="sm" onClick={() => award(q.vendor_id, q.id)} disabled={!q.total_quote || (event.sealed_bidding && !reviewUnsealed)}>
+                            <Award className="w-3 h-3 mr-1" /> Award
+                          </Button>
+                        )}
                       </TableCell>
                     </TableRow>
                   );
@@ -705,12 +806,14 @@ function HistoryDialog({ inviteId, vendor, onOpenChange }: { inviteId: string; v
             <Card key={v.id} className="p-4">
               <div className="flex justify-between items-start mb-2">
                 <div>
-                  <div className="font-semibold">Version {v.version}</div>
+                  <div className="font-semibold">Version {v.version} · Round {v.round_number || v.snapshot?.round_number || 1}</div>
                   <div className="text-xs text-muted-foreground">
                     {v.submitted_by_name} &lt;{v.submitted_by_email}&gt; · {new Date(v.submitted_at).toLocaleString()}
                   </div>
                 </div>
-                <Badge>₹{Number(v.snapshot?.total_quote || 0).toLocaleString()}</Badge>
+                {v.snapshot?.total_quote != null
+                  ? <Badge>₹{Number(v.snapshot.total_quote).toLocaleString()}</Badge>
+                  : <Badge variant="outline">Information response</Badge>}
               </div>
               <div className="text-sm grid grid-cols-2 gap-1">
                 <div><span className="text-muted-foreground">Delivery:</span> {v.snapshot?.delivery_days ?? "—"} days</div>

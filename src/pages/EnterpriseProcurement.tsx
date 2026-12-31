@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -13,7 +13,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "@/hooks/use-toast";
 import { downloadCsv, parseCsv } from "@/lib/csvUtils";
 import { isValidGstin, normalizeGstin, splitGst } from "@/lib/gst";
-import { Download, FileUp, Plus, ShieldCheck } from "lucide-react";
+import { useUserRole } from "@/hooks/useUserRole";
+import { AlertTriangle, CalendarClock, Download, FileUp, Plus, ShieldCheck } from "lucide-react";
 
 type CatalogDraft = {
   sku: string; name: string; item_type: "product" | "service"; category: string;
@@ -32,6 +33,54 @@ const scoreFields = [
   ["compliance_score", "Compliance"],
 ] as const;
 
+interface DynamicTableQuery {
+  select(columns: string): {
+    order(column: string, options?: { ascending?: boolean }): Promise<{
+      data: unknown;
+      error: { message: string } | null;
+    }>;
+  };
+  insert(values: Record<string, unknown>): Promise<{ error: { message: string } | null }>;
+  update(values: Record<string, unknown>): {
+    eq(column: string, value: string): Promise<{ error: { message: string } | null }>;
+  };
+}
+
+function dynamicTable(name: string): DynamicTableQuery {
+  return (supabase as unknown as { from(table: string): DynamicTableQuery }).from(name);
+}
+
+async function selectDynamicRows<T>(table: string, columns: string, orderBy: string, ascending = false): Promise<T[]> {
+  const { data, error } = await dynamicTable(table).select(columns).order(orderBy, { ascending });
+  if (error) throw new Error(error.message);
+  return (data ?? []) as T[];
+}
+
+interface SupplierRiskAssessment {
+  id: string;
+  risk_type: string;
+  risk_level: string;
+  evidence: string | null;
+  assessed_at: string;
+  vendors?: { vendor_name: string } | null;
+}
+
+interface ContractRecord {
+  id: string;
+  contract_number: string | null;
+  title: string;
+}
+
+interface ContractObligation {
+  id: string;
+  contract_id: string;
+  title: string;
+  description: string | null;
+  due_date: string | null;
+  status: string;
+  contracts?: { title: string; contract_number: string | null } | null;
+}
+
 export default function EnterpriseProcurement() {
   const [activeTab, setActiveTab] = useState("catalog");
   return (
@@ -47,12 +96,16 @@ export default function EnterpriseProcurement() {
           <TabsTrigger value="gst">GST & Tax</TabsTrigger>
           <TabsTrigger value="exceptions">Match Exceptions</TabsTrigger>
           <TabsTrigger value="reconciliation">Payment Reconciliation</TabsTrigger>
+          <TabsTrigger value="risk">Supplier Risk</TabsTrigger>
+          <TabsTrigger value="obligations">Contract Obligations</TabsTrigger>
         </TabsList>
         <TabsContent value="catalog"><CatalogPanel /></TabsContent>
         <TabsContent value="scorecards"><ScorecardPanel /></TabsContent>
         <TabsContent value="gst"><GstPanel /></TabsContent>
         <TabsContent value="exceptions"><MatchingExceptionsPanel /></TabsContent>
         <TabsContent value="reconciliation"><ReconciliationPanel /></TabsContent>
+        <TabsContent value="risk"><SupplierRiskPanel /></TabsContent>
+        <TabsContent value="obligations"><ContractObligationsPanel /></TabsContent>
       </Tabs>
     </div>
   );
@@ -309,6 +362,15 @@ function ReconciliationPanel() {
 }
 
 function MatchingExceptionsPanel() {
+  const { role } = useUserRole();
+  const { data: settings } = useQuery({
+    queryKey: ["invoice-matching-settings"],
+    queryFn: async () => {
+      const { data, error } = await (supabase as any).from("invoice_matching_settings").select("*").eq("id", 1).single();
+      if (error) throw error;
+      return data;
+    },
+  });
   const { data: rows = [] } = useQuery({
     queryKey: ["three-way-match-exceptions"],
     queryFn: async () => {
@@ -319,8 +381,156 @@ function MatchingExceptionsPanel() {
   });
   return <Card className="p-4 space-y-4">
     <div><h2 className="font-semibold">Three-way match exception queue</h2><p className="text-sm text-muted-foreground">Purchase orders needing a receipt, invoice, or value/quantity review.</p></div>
+    {settings && <MatchToleranceSettings settings={settings} editable={role === "admin"} />}
     <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>PO</TableHead><TableHead>Status</TableHead><TableHead>PO total / qty</TableHead><TableHead>Accepted GRN / qty</TableHead><TableHead>Invoice total / qty</TableHead><TableHead>Invoices</TableHead><TableHead /></TableRow></TableHeader>
       <TableBody>{rows.map((r: any) => <TableRow key={r.po_id}><TableCell className="font-medium">{r.po_number}</TableCell><TableCell><Badge variant={r.match_status === "Mismatch" ? "destructive" : "outline"}>{r.match_status}</Badge></TableCell><TableCell>₹{Number(r.po_total).toLocaleString()}<div className="text-xs text-muted-foreground">{Number(r.po_quantity).toLocaleString()} units</div></TableCell><TableCell>₹{Number(r.grn_accepted_value).toLocaleString()}<div className="text-xs text-muted-foreground">{Number(r.grn_accepted_quantity).toLocaleString()} units</div></TableCell><TableCell>₹{Number(r.invoice_total).toLocaleString()}<div className="text-xs text-muted-foreground">{Number(r.invoice_quantity).toLocaleString()} units</div></TableCell><TableCell>{r.invoice_count}</TableCell><TableCell><Button asChild size="sm" variant="outline"><Link to={`/purchase-orders/${r.po_id}`}>Review PO</Link></Button></TableCell></TableRow>)}{rows.length === 0 && <EmptyRow columns={7} />}</TableBody>
+    </Table></div>
+  </Card>;
+}
+
+function MatchToleranceSettings({ settings, editable }: { settings: any; editable: boolean }) {
+  const queryClient = useQueryClient();
+  const [amount, setAmount] = useState(String(settings.amount_tolerance ?? 1));
+  const [percent, setPercent] = useState(String(settings.percentage_tolerance ?? 0.5));
+  const [quantity, setQuantity] = useState(String(settings.quantity_tolerance ?? 0));
+  useEffect(() => {
+    setAmount(String(settings.amount_tolerance ?? 1));
+    setPercent(String(settings.percentage_tolerance ?? 0.5));
+    setQuantity(String(settings.quantity_tolerance ?? 0));
+  }, [settings.amount_tolerance, settings.percentage_tolerance, settings.quantity_tolerance]);
+  const save = async () => {
+    const values = [Number(amount), Number(percent), Number(quantity)];
+    if (values.some((v) => !Number.isFinite(v) || v < 0) || values[1] > 100) {
+      toast({ title: "Invalid matching tolerance", description: "Use non-negative values; percentage tolerance cannot exceed 100%.", variant: "destructive" });
+      return;
+    }
+    const { data: { user } } = await supabase.auth.getUser();
+    const { error } = await (supabase as any).from("invoice_matching_settings").update({
+      amount_tolerance: values[0], percentage_tolerance: values[1], quantity_tolerance: values[2], updated_by: user?.id,
+    }).eq("id", 1);
+    if (error) return toast({ title: "Could not save tolerances", description: error.message, variant: "destructive" });
+    toast({ title: "Invoice match tolerances updated" });
+    queryClient.invalidateQueries({ queryKey: ["invoice-matching-settings"] });
+    queryClient.invalidateQueries({ queryKey: ["three-way-match-exceptions"] });
+  };
+  return <div className="rounded-lg border bg-muted/20 p-3 space-y-2">
+    <div className="font-medium text-sm">Matching tolerances</div>
+    <div className="grid gap-2 sm:grid-cols-3">
+      <Field label="Amount tolerance (₹)"><Input type="number" min="0" step="0.01" value={amount} disabled={!editable} onChange={(e) => setAmount(e.target.value)} /></Field>
+      <Field label="Percentage tolerance (%)"><Input type="number" min="0" max="100" step="0.01" value={percent} disabled={!editable} onChange={(e) => setPercent(e.target.value)} /></Field>
+      <Field label="Quantity tolerance"><Input type="number" min="0" step="0.001" value={quantity} disabled={!editable} onChange={(e) => setQuantity(e.target.value)} /></Field>
+    </div>
+    {editable ? <Button size="sm" variant="outline" onClick={save}>Save tolerances</Button> : <p className="text-xs text-muted-foreground">Only administrators can change matching tolerances.</p>}
+  </div>;
+}
+
+function SupplierRiskPanel() {
+  const queryClient = useQueryClient();
+  const [vendorId, setVendorId] = useState("");
+  const [riskType, setRiskType] = useState("compliance");
+  const [riskLevel, setRiskLevel] = useState("medium");
+  const [evidence, setEvidence] = useState("");
+  const { data: vendors = [] } = useQuery({
+    queryKey: ["supplier-risk-vendors"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("vendors").select("id, vendor_name").order("vendor_name");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const { data: assessments = [] } = useQuery({
+    queryKey: ["supplier-risk-assessments"],
+    queryFn: () => selectDynamicRows<SupplierRiskAssessment>("supplier_risk_assessments", "*, vendors(vendor_name)", "assessed_at"),
+  });
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!vendorId || !evidence.trim()) throw new Error("Choose a supplier and record supporting evidence.");
+      const { data: { user } } = await supabase.auth.getUser();
+      const { error } = await dynamicTable("supplier_risk_assessments").insert({
+        vendor_id: vendorId, risk_type: riskType, risk_level: riskLevel,
+        evidence: evidence.trim(), assessed_by: user?.id,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast({ title: "Supplier risk assessment recorded" });
+      setEvidence("");
+      queryClient.invalidateQueries({ queryKey: ["supplier-risk-assessments"] });
+    },
+    onError: (error: Error) => toast({ title: "Unable to record assessment", description: error.message, variant: "destructive" }),
+  });
+  return <Card className="p-4 space-y-4">
+    <div className="flex gap-3">
+      <AlertTriangle className="mt-0.5 h-5 w-5 text-amber-600" />
+      <div><h2 className="font-semibold">Supplier risk assessments</h2><p className="text-sm text-muted-foreground">Record risk level with evidence and maintain an auditable assessment history.</p></div>
+    </div>
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <Field label="Supplier"><select className={nativeSelect} value={vendorId} onChange={(e) => setVendorId(e.target.value)}><option value="">Choose supplier</option>{vendors.map((v) => <option key={v.id} value={v.id}>{v.vendor_name}</option>)}</select></Field>
+      <Field label="Risk category"><select className={nativeSelect} value={riskType} onChange={(e) => setRiskType(e.target.value)}>{["financial", "compliance", "delivery", "security", "reputation", "other"].map((v) => <option key={v} value={v}>{v}</option>)}</select></Field>
+      <Field label="Risk level"><select className={nativeSelect} value={riskLevel} onChange={(e) => setRiskLevel(e.target.value)}>{["low", "medium", "high", "critical"].map((v) => <option key={v} value={v}>{v}</option>)}</select></Field>
+      <Field label="Evidence / rationale"><Input value={evidence} onChange={(e) => setEvidence(e.target.value)} maxLength={2000} /></Field>
+    </div>
+    <Button disabled={save.isPending || !vendorId || !evidence.trim()} onClick={() => save.mutate()}><Plus className="mr-2 h-4 w-4" />Record assessment</Button>
+    <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Supplier</TableHead><TableHead>Category</TableHead><TableHead>Risk</TableHead><TableHead>Evidence</TableHead><TableHead>Assessed</TableHead></TableRow></TableHeader>
+      <TableBody>{assessments.map((row) => <TableRow key={row.id}><TableCell>{row.vendors?.vendor_name || "—"}</TableCell><TableCell className="capitalize">{row.risk_type}</TableCell><TableCell><Badge variant={row.risk_level === "critical" || row.risk_level === "high" ? "destructive" : "outline"}>{row.risk_level}</Badge></TableCell><TableCell className="max-w-md truncate" title={row.evidence || ""}>{row.evidence || "—"}</TableCell><TableCell>{new Date(row.assessed_at).toLocaleDateString()}</TableCell></TableRow>)}{!assessments.length && <EmptyRow columns={5} />}</TableBody>
+    </Table></div>
+  </Card>;
+}
+
+function ContractObligationsPanel() {
+  const queryClient = useQueryClient();
+  const [contractId, setContractId] = useState("");
+  const [title, setTitle] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [description, setDescription] = useState("");
+  const { data: contracts = [] } = useQuery({
+    queryKey: ["obligation-contracts"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("contracts").select("id, contract_number, title").order("title");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const { data: obligations = [] } = useQuery({
+    queryKey: ["contract-obligations"],
+    queryFn: () => selectDynamicRows<ContractObligation>("contract_obligations", "*, contracts(title, contract_number)", "due_date", true),
+  });
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!contractId || !title.trim()) throw new Error("Select a contract and enter an obligation title.");
+      const { data: { user } } = await supabase.auth.getUser();
+      const { error } = await dynamicTable("contract_obligations").insert({
+        contract_id: contractId, title: title.trim(), due_date: dueDate || null,
+        description: description.trim() || null, owner_id: user?.id,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast({ title: "Contract obligation added" });
+      setTitle(""); setDueDate(""); setDescription("");
+      queryClient.invalidateQueries({ queryKey: ["contract-obligations"] });
+    },
+    onError: (error: Error) => toast({ title: "Unable to add obligation", description: error.message, variant: "destructive" }),
+  });
+  const setStatus = async (id: string, status: string) => {
+    const { error } = await dynamicTable("contract_obligations").update({ status }).eq("id", id);
+    if (error) return toast({ title: "Unable to update obligation", description: error.message, variant: "destructive" });
+    queryClient.invalidateQueries({ queryKey: ["contract-obligations"] });
+  };
+  return <Card className="p-4 space-y-4">
+    <div className="flex gap-3">
+      <CalendarClock className="mt-0.5 h-5 w-5 text-primary" />
+      <div><h2 className="font-semibold">Contract obligations</h2><p className="text-sm text-muted-foreground">Track deliverables and renewal-related commitments against active contracts.</p></div>
+    </div>
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <Field label="Contract"><select className={nativeSelect} value={contractId} onChange={(e) => setContractId(e.target.value)}><option value="">Choose contract</option>{contracts.map((c: ContractRecord) => <option key={c.id} value={c.id}>{c.contract_number || c.title} — {c.title}</option>)}</select></Field>
+      <Field label="Obligation"><Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} /></Field>
+      <Field label="Due date"><Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
+      <Field label="Description"><Input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} /></Field>
+    </div>
+    <Button disabled={save.isPending || !contractId || !title.trim()} onClick={() => save.mutate()}><Plus className="mr-2 h-4 w-4" />Add obligation</Button>
+    <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Contract</TableHead><TableHead>Obligation</TableHead><TableHead>Description</TableHead><TableHead>Due</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>
+      <TableBody>{obligations.map((row) => <TableRow key={row.id}><TableCell>{row.contracts?.contract_number || row.contracts?.title || "—"}</TableCell><TableCell className="font-medium">{row.title}</TableCell><TableCell className="max-w-md truncate" title={row.description || ""}>{row.description || "—"}</TableCell><TableCell>{row.due_date || "—"}</TableCell><TableCell><select className={nativeSelect} value={row.status} onChange={(e) => void setStatus(row.id, e.target.value)}>{["open", "in_progress", "complete", "overdue"].map((v) => <option key={v} value={v}>{v.replace("_", " ")}</option>)}</select></TableCell></TableRow>)}{!obligations.length && <EmptyRow columns={5} />}</TableBody>
     </Table></div>
   </Card>;
 }

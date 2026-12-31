@@ -14,6 +14,20 @@ The project site URL is `https://kumarchitnis-cpu.github.io/itasssetmanagement/`
 
 ## Local development
 
+## Procurement feature rollout
+
+The sourcing-event, invoice approval, three-way match, and payment-hold controls require the Supabase migrations and updated `rfq-public` Edge Function to be deployed along with the frontend:
+
+```sh
+supabase db push
+supabase functions deploy rfq-public
+npm run build
+```
+
+Do not represent GSTIN format checks as a live GSTN registration lookup. Direct e-invoice integration requires separately registered taxpayer GSTINs and an API-integrator account; see the [official GST e-invoice API integration guide](https://einvoice6.gst.gov.in/content/api-integration/). Sourcing workflow design also references [Coupa Strategic Sourcing](https://www.coupa.com/products/source-to-contract/sourcing/) and [SAP Ariba award guidance](https://help.sap.com/docs/strategic-sourcing/event-management/about-awarding-events).
+
+Company SSO appears as a configured Supabase SSO flow; it will work only after an administrator configures the organization's identity provider in Supabase Auth.
+
 ## Project info
 
 **URL**: https://lovable.dev/projects/04d394a4-e64a-4f24-9f47-5b1f5ac7c604

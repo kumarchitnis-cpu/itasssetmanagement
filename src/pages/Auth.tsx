@@ -24,7 +24,7 @@ import {
   Boxes,
   Lock as LockIcon,
 } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { setRememberSession, supabase } from "@/integrations/supabase/client";
 import { appUrl } from "@/lib/appUrl";
 import { lovable } from "@/integrations/lovable";
 import { Button } from "@/components/ui/button";
@@ -41,12 +41,15 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { z } from "zod";
 
-const authSchema = z.object({
+const signInSchema = z.object({
   email: z.string().email("Invalid email address").max(255),
-  password: z
-    .string()
-    .min(8, "Password must be at least 8 characters")
-    .max(100)
+  // Existing accounts may use passwords that predate the current signup rules.
+  password: z.string().min(1, "Enter your password").max(100),
+});
+
+const signUpSchema = z.object({
+  email: z.string().email("Invalid email address").max(255),
+  password: z.string().min(8, "Password must be at least 8 characters").max(100)
     .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
     .regex(/[a-z]/, "Password must contain at least one lowercase letter")
     .regex(/[0-9]/, "Password must contain at least one number")
@@ -76,14 +79,18 @@ const OFFICES = [
 ];
 
 const KPIS = [
-  { icon: Boxes, label: "Managed Assets", value: "24,580" },
-  { icon: Users, label: "Active Users", value: "3,240" },
-  { icon: Building2, label: "Branch Offices", value: "48" },
-  { icon: BadgeCheck, label: "Warranty Coverage", value: "96%" },
-  { icon: AlertTriangle, label: "Open Incidents", value: "17" },
+  { icon: Boxes, label: "Asset Lifecycle", value: "Complete" },
+  { icon: Users, label: "Access Control", value: "Role based" },
+  { icon: Building2, label: "Enterprise", value: "Multi-site" },
+  { icon: BadgeCheck, label: "Warranty", value: "Tracked" },
+  { icon: AlertTriangle, label: "Audit Trail", value: "Enabled" },
 ];
 
-const SECURITY_BADGES = ["SSL Secured", "MFA Enabled", "ISO 27001", "SOC 2"];
+const SECURITY_BADGES = ["RLS Protected", "Role Based", "Audit Logged", "Session Secured"];
+
+function getErrorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
+}
 
 function EnterpriseVisual({ compact = false }: { compact?: boolean }) {
   const reduceMotion = useReducedMotion();
@@ -389,8 +396,9 @@ export default function Auth() {
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const validated = authSchema.parse({ email, password });
+      const validated = signInSchema.parse({ email, password });
       setLoading(true);
+      setRememberSession(rememberMe);
       const { error } = await supabase.auth.signInWithPassword({
         email: validated.email,
         password: validated.password,
@@ -401,7 +409,7 @@ export default function Auth() {
         description: "You've successfully signed in.",
       });
       navigate(nextPath);
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
         toast({
           title: "Validation Error",
@@ -409,7 +417,7 @@ export default function Auth() {
           variant: "destructive",
         });
       } else {
-        const message = String(error?.message || "");
+        const message = getErrorMessage(error, "");
         const isInvalidCredentials = message
           .toLowerCase()
           .includes("invalid login credentials");
@@ -417,7 +425,7 @@ export default function Auth() {
           title: "Sign in failed",
           description: isInvalidCredentials
             ? "No matching account was found. Use Sign Up first, or continue with an SSO provider."
-            : error.message || "Invalid email or password",
+            : getErrorMessage(error, "Invalid email or password"),
           variant: "destructive",
         });
       }
@@ -428,8 +436,9 @@ export default function Auth() {
 
   const handleSignUp = async () => {
     try {
-      const validated = authSchema.parse({ email, password });
+      const validated = signUpSchema.parse({ email, password });
       setLoading(true);
+      setRememberSession(rememberMe);
       const { error } = await supabase.auth.signUp({
         email: validated.email,
         password: validated.password,
@@ -438,17 +447,15 @@ export default function Auth() {
         },
       });
       if (error) throw error;
+      const { data: { session } } = await supabase.auth.getSession();
       toast({
-        title: "Account created",
-        description: "You can now sign in with your credentials.",
+        title: session ? "Account created" : "Check your email",
+        description: session
+          ? "Your account is ready."
+          : "Confirm your email address, then sign in.",
       });
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: validated.email,
-        password: validated.password,
-      });
-      if (signInError) throw signInError;
-      navigate(nextPath);
-    } catch (error: any) {
+      if (session) navigate(nextPath);
+    } catch (error: unknown) {
       if (error instanceof z.ZodError) {
         toast({
           title: "Validation Error",
@@ -458,7 +465,7 @@ export default function Auth() {
       } else {
         toast({
           title: "Sign up failed",
-          description: error.message || "An error occurred",
+          description: getErrorMessage(error, "An error occurred"),
           variant: "destructive",
         });
       }
@@ -481,13 +488,13 @@ export default function Auth() {
         description: "Check your email for the reset link.",
       });
       setShowForgotPassword(false);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error",
         description:
           error instanceof z.ZodError
             ? "Please enter a valid email address"
-            : error.message || "Failed to send reset email",
+            : getErrorMessage(error, "Failed to send reset email"),
         variant: "destructive",
       });
     } finally {
@@ -504,10 +511,10 @@ export default function Auth() {
       if (result.error) throw result.error;
       if (result.redirected) return;
       navigate(nextPath);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Authentication failed",
-        description: error.message || `Failed to sign in with ${provider}`,
+        description: getErrorMessage(error, `Failed to sign in with ${provider}`),
         variant: "destructive",
       });
     } finally {
@@ -691,7 +698,6 @@ export default function Auth() {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         required
-                        minLength={8}
                         maxLength={100}
                         autoComplete="current-password"
                         className="pl-9 pr-10 h-11 bg-background/70 focus-visible:ring-2 focus-visible:ring-blue-500"

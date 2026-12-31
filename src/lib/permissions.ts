@@ -60,6 +60,7 @@ export const routePermissions: Record<string, readonly AppRole[]> = {
   "/reports": MGR,
   "/reports/warranty": MGR,
   "/procurement-dashboard": MGR,
+  "/enterprise-procurement": MGR,
 
   "/user-management": ADMIN_ONLY,
   "/settings": ADMIN_ONLY,

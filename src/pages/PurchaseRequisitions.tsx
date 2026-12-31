@@ -682,6 +682,16 @@ function PRDialog({
   const [history, setHistory] = useState<any[]>([]);
   const [attempts, setAttempts] = useState<any[]>([]);
 
+  const { data: catalogItems = [] } = useQuery({
+    queryKey: ["active-catalog-items-for-pr"],
+    queryFn: async () => {
+      const { data, error } = await (supabase as any).from("catalog_items").select("id, sku, name, item_type, category, unit_of_measure, contract_price, active").eq("active", true).order("name");
+      if (error) throw error;
+      return data ?? [];
+    },
+    enabled: open,
+  });
+
   const isNew = !pr?.id;
   const isRequester = !!pr && pr.requester_id === currentUid;
   const readOnly = !isNew && !(isRequester && pr.status === "Draft");
@@ -869,7 +879,7 @@ function PRDialog({
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Item</TableHead>
+                      <TableHead>Catalog item / description</TableHead>
                       <TableHead>Category</TableHead>
                       <TableHead>Qty</TableHead>
                       <TableHead>Unit ₹</TableHead>
@@ -880,12 +890,30 @@ function PRDialog({
                     {lines.map((l, i) => (
                       <TableRow key={i}>
                         <TableCell>
-                          <Input
-                            value={l.item_description || ""}
-                            onChange={(e) =>
-                              setLines(lines.map((x, j) => (j === i ? { ...x, item_description: e.target.value } : x)))
-                            }
-                          />
+                          <div className="space-y-1.5 min-w-48">
+                            <Select
+                              value={l.catalog_item_id || "custom"}
+                              onValueChange={(value) => {
+                                const item = catalogItems.find((candidate: any) => candidate.id === value);
+                                setLines(lines.map((x, j) => j !== i ? x : value === "custom"
+                                  ? { ...x, catalog_item_id: null }
+                                  : { ...x, catalog_item_id: item.id, item_description: item.name, category: item.category || item.item_type, estimated_unit_price: item.contract_price ?? x.estimated_unit_price ?? 0 }));
+                              }}
+                              disabled={readOnly}
+                            >
+                              <SelectTrigger className="h-8"><SelectValue placeholder="Select catalog item" /></SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="custom">Custom item</SelectItem>
+                                {catalogItems.map((item: any) => <SelectItem key={item.id} value={item.id}>{item.sku} · {item.name}</SelectItem>)}
+                              </SelectContent>
+                            </Select>
+                            <Input
+                              value={l.item_description || ""}
+                              onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, catalog_item_id: null, item_description: e.target.value } : x)))}
+                              disabled={readOnly || !!l.catalog_item_id}
+                              placeholder="Item or service description"
+                            />
+                          </div>
                         </TableCell>
                         <TableCell>
                           <Input

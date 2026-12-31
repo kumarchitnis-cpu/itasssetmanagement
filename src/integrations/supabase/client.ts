@@ -6,12 +6,45 @@ import { brokeredPreviewStorage } from './previewAuthStorage';
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 
+const authStorage = brokeredPreviewStorage();
+const REMEMBER_AUTH_KEY = 'procuremanage-remember-session';
+let persistAcrossTabs = (() => {
+  try { return localStorage.getItem(REMEMBER_AUTH_KEY) !== 'false'; } catch { return true; }
+})();
+
+/** Select whether newly saved auth sessions survive closing this browser. */
+export function setRememberSession(remember: boolean) {
+  persistAcrossTabs = remember;
+  try { localStorage.setItem(REMEMBER_AUTH_KEY, String(remember)); } catch { /* preference storage may be blocked */ }
+}
+
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
 
 export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
-    storage: brokeredPreviewStorage(),
+    storage: {
+      getItem: async (key) => {
+        try {
+          const currentTabSession = sessionStorage.getItem(key);
+          if (currentTabSession !== null) return currentTabSession;
+        } catch { /* session storage may be blocked */ }
+        return await authStorage?.getItem(key) ?? null;
+      },
+      setItem: async (key, value) => {
+        if (!persistAcrossTabs) {
+          try { sessionStorage.setItem(key, value); } catch { /* Supabase retains the active session in memory */ }
+          await authStorage?.removeItem(key);
+          return;
+        }
+        try { sessionStorage.removeItem(key); } catch { /* ignore blocked session storage */ }
+        await authStorage?.setItem(key, value);
+      },
+      removeItem: async (key) => {
+        try { sessionStorage.removeItem(key); } catch { /* ignore blocked session storage */ }
+        await authStorage?.removeItem(key);
+      },
+    },
     persistSession: true,
     autoRefreshToken: true,
   }

@@ -64,6 +64,20 @@ export default function InvoiceDetail() {
     enabled: !!id,
   });
 
+  const { data: match } = useQuery({
+    queryKey: ["three-way-match-invoice", invoice?.po_id],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("three_way_match" as any)
+        .select("*")
+        .eq("po_id", invoice!.po_id)
+        .maybeSingle();
+      if (error) throw error;
+      return data as any;
+    },
+    enabled: !!invoice?.po_id,
+  });
+
   if (isLoading) return <div className="p-8 text-muted-foreground">Loading...</div>;
   if (!invoice) return <div className="p-8 text-muted-foreground">Invoice not found.</div>;
 
@@ -189,6 +203,23 @@ export default function InvoiceDetail() {
           </p>
         </Card>
       </div>
+
+      {invoice.po_id && (
+        <Card className="p-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-semibold">Three-way match</h2>
+            <Badge variant={match?.match_status === "Matched" ? "default" : "outline"}>
+              {match?.match_status || "Loading"}
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground">Purchase order, accepted goods receipts, and invoices for this PO.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+            <div><span className="text-muted-foreground">PO total</span><div className="font-medium">₹{Number(match?.po_total || 0).toLocaleString()}</div></div>
+            <div><span className="text-muted-foreground">Accepted GRN value</span><div className="font-medium">₹{Number(match?.grn_accepted_value || 0).toLocaleString()}</div></div>
+            <div><span className="text-muted-foreground">Invoice total</span><div className="font-medium">₹{Number(match?.invoice_total || 0).toLocaleString()}</div></div>
+          </div>
+        </Card>
+      )}
 
       {/* Line Item(s) — invoices store a single line in current schema */}
       <Card className="overflow-hidden">

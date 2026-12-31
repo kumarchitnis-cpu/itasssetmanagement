@@ -36,6 +36,7 @@ import {
   PiggyBank,
   Boxes,
   History,
+  Library,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -83,6 +84,7 @@ export const menuItems: MenuItem[] = [
   { icon: UserPlus, label: "Vendor Onboarding", path: "/vendor-onboarding" },
   { icon: ShieldCheck, label: "Vendor Portal", path: "/vendor-portal" },
   { icon: BarChart3, label: "Procurement", path: "/procurement-dashboard", roles: MGR },
+  { icon: Library, label: "Enterprise Controls", path: "/enterprise-procurement", roles: MGR },
   { icon: ClipboardCheck, label: "Requisitions", path: "/purchase-requisitions" },
   { icon: FileStack, label: "PR Templates", path: "/pr-templates", roles: MGR },
   { icon: FileSearch, label: "RFQ", path: "/rfq", roles: MGR },

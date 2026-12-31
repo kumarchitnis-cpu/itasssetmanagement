@@ -56,6 +56,7 @@ import VendorOnboardPublic from "./pages/VendorOnboardPublic";
 import RFQQuotePublic from "./pages/RFQQuotePublic";
 import Warranties from "./pages/Warranties";
 import WarrantyPortalPublic from "./pages/WarrantyPortalPublic";
+import EnterpriseProcurement from "./pages/EnterpriseProcurement";
 
 import { RoleGuard } from "./components/RoleGuard";
 import { allowedRolesFor, validateAccessMatrix } from "./lib/permissions";
@@ -114,6 +115,7 @@ const ROUTES: { path: string; element: JSX.Element }[] = [
   { path: "/settings", element: <Settings /> },
   { path: "/approval-policies", element: <ApprovalPolicies /> },
   { path: "/approval-delegations", element: <ApprovalDelegations /> },
+  { path: "/enterprise-procurement", element: <EnterpriseProcurement /> },
 ];
 
 function guard(path: string, el: JSX.Element) {

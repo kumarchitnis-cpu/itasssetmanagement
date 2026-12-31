@@ -107,22 +107,25 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
   const [hasFetchedInvoice, setHasFetchedInvoice] = useState(false);
   const [fetchedItems, setFetchedItems] = useState<{ invoiceId: string; items: any[] } | null>(null);
   const [fetchingInvoice, setFetchingInvoice] = useState(false);
-  const { data: invoiceOptions = [], isLoading: invoicesLoading } = useQuery({
+  const {
+    data: invoiceOptions = [],
+    isLoading: invoicesLoading,
+    isError: invoicesError,
+    error: invoiceQueryError,
+  } = useQuery({
     queryKey: ["license-invoice-import-options"],
     enabled: open,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("invoices")
-        .select("id, invoice_number, invoice_date, vendor_name, vendor_id, po_id, invoice_file_url, software_license_details")
+        .select("id, invoice_number, invoice_date, vendor_name, vendor_id, po_id, invoice_file_url")
         .order("created_at", { ascending: false });
       if (error) throw error;
       return data || [];
     },
   });
   const selectedInvoice = invoiceOptions.find((invoice: any) => invoice.id === selectedInvoiceId) as any;
-  const extractedLicenseItems = (fetchedItems?.invoiceId === selectedInvoiceId
-    ? fetchedItems.items
-    : selectedInvoice?.software_license_details || []) as any[];
+  const extractedLicenseItems = (fetchedItems?.invoiceId === selectedInvoiceId ? fetchedItems.items : []) as any[];
   useMemo(() => {
     if (open) {
       setForm(lic || { status: "Active", seats_total: 1, seats_used: 0, license_type: "Subscription" });
@@ -245,7 +248,14 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
             <Button type="button" variant="outline" size="sm" onClick={fetchFromInvoice} disabled={!selectedInvoice || fetchingInvoice}>
               <FileInput className="mr-2 h-4 w-4" />{fetchingInvoice ? "Extracting from Invoice..." : extractedLicenseItems.length ? "Use License Details" : "Extract License Details"}
             </Button>
-            {invoiceOptions.filter((invoice: any) => invoice.invoice_file_url).length === 0 && !invoicesLoading && <p className="text-xs text-muted-foreground">No uploaded invoice PDFs were found.</p>}
+            {invoicesError && <p role="alert" className="text-xs text-destructive">
+              Unable to load invoices: {invoiceQueryError instanceof Error ? invoiceQueryError.message : "Please try again."}
+            </p>}
+            {!invoicesError && invoiceOptions.filter((invoice: any) => invoice.invoice_file_url).length === 0 && !invoicesLoading && (
+              <p className="text-xs text-muted-foreground">
+                No uploaded invoice PDFs are available. Upload a PDF from Invoices, or switch to manual entry.
+              </p>
+            )}
             <Button type="button" variant="ghost" size="sm" onClick={() => { setEntryMode("choose"); setHasFetchedInvoice(false); }}>Choose a different method</Button>
           </div>}
         {(lic || entryMode === "manual" || (entryMode === "invoice" && hasFetchedInvoice)) && <div className="grid grid-cols-2 gap-3">
@@ -272,7 +282,7 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
           </div>
           <div className="col-span-2"><Label>License Key</Label><Input value={form.license_key || ""} onChange={(e) => setForm({ ...form, license_key: e.target.value })} /></div>
           <div className="col-span-2"><Label>Notes</Label><Textarea value={form.notes || ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
-        </div>
+        </div>}
         </>}
         <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>{(lic || entryMode === "manual" || hasFetchedInvoice) && <Button onClick={save}>Save</Button>}</DialogFooter>
       </DialogContent>

@@ -11,7 +11,7 @@ import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Plus, Key, Users, Trash2 } from "lucide-react";
+import { Plus, Key, Users, Trash2, FileInput } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { StatsCard } from "@/components/StatsCard";
 import { CalendarClock, Package as PkgIcon } from "lucide-react";
@@ -101,9 +101,56 @@ export default function Licenses() {
 
 function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
   const [form, setForm] = useState<any>({ status: "Active", seats_total: 1, seats_used: 0 });
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState("");
+  const [selectedLicenseIndex, setSelectedLicenseIndex] = useState("0");
+  const { data: invoiceOptions = [], isLoading: invoicesLoading } = useQuery({
+    queryKey: ["license-invoice-import-options"],
+    enabled: open,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("invoices")
+        .select("id, invoice_number, invoice_date, vendor_name, vendor_id, po_id, software_license_details")
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return (data || []).filter((invoice) => Array.isArray(invoice.software_license_details) && invoice.software_license_details.length > 0);
+    },
+  });
+  const selectedInvoice = invoiceOptions.find((invoice: any) => invoice.id === selectedInvoiceId) as any;
+  const extractedLicenseItems = (selectedInvoice?.software_license_details || []) as any[];
+  const selectedExtractedLicense = extractedLicenseItems[Number(selectedLicenseIndex)];
   useMemo(() => {
-    if (open) setForm(lic || { status: "Active", seats_total: 1, seats_used: 0, license_type: "Subscription" });
+    if (open) {
+      setForm(lic || { status: "Active", seats_total: 1, seats_used: 0, license_type: "Subscription" });
+      setSelectedInvoiceId("");
+      setSelectedLicenseIndex("0");
+    }
   }, [open, lic]);
+  const fetchFromInvoice = () => {
+    if (!selectedInvoice || !selectedExtractedLicense) {
+      toast({ title: "Select an invoice license item", variant: "destructive" });
+      return;
+    }
+    const item = selectedExtractedLicense;
+    const printedType = String(item.license_type || "").toLowerCase();
+    const licenseType = ["Perpetual", "Subscription", "Volume", "OEM", "Trial"].find((type) => printedType.includes(type.toLowerCase())) || "Subscription";
+    setForm((current: any) => ({
+      ...current,
+      product_name: item.product_name || current.product_name || "",
+      publisher: item.publisher || selectedInvoice.vendor_name || current.publisher || "",
+      license_key: item.license_key || "",
+      license_type: licenseType,
+      seats_total: item.seats_total ?? current.seats_total ?? 1,
+      start_date: item.start_date || current.start_date || null,
+      purchase_date: selectedInvoice.invoice_date || current.purchase_date || null,
+      expiry_date: item.expiry_date || current.expiry_date || null,
+      cost: item.cost ?? current.cost ?? 0,
+      vendor_id: selectedInvoice.vendor_id || current.vendor_id || null,
+      po_id: selectedInvoice.po_id || current.po_id || null,
+      notes: [item.support_term ? `Support / subscription term: ${item.support_term}` : "", `Imported from invoice ${selectedInvoice.invoice_number}`]
+        .filter(Boolean).join("\n"),
+    }));
+    toast({ title: "License details fetched", description: `Fields filled from invoice ${selectedInvoice.invoice_number}. Review before saving.` });
+  };
   const save = async () => {
     if (!form.product_name) return toast({ title: "Product name required", variant: "destructive" });
     if (lic?.id) await supabase.from("software_licenses" as any).update(form).eq("id", lic.id);
@@ -119,6 +166,29 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>{lic ? "Edit License" : "New License"}</DialogTitle></DialogHeader>
         <div className="grid grid-cols-2 gap-3">
+          {!lic && <div className="col-span-2 rounded-lg border bg-muted/30 p-3 space-y-3">
+            <div className="flex items-center gap-2 text-sm font-medium"><FileInput className="h-4 w-4" />Fetch details from uploaded invoice</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1"><Label>Invoice</Label>
+                <Select value={selectedInvoiceId} onValueChange={(value) => { setSelectedInvoiceId(value); setSelectedLicenseIndex("0"); }}>
+                  <SelectTrigger><SelectValue placeholder={invoicesLoading ? "Loading invoices..." : "Choose invoice"} /></SelectTrigger>
+                  <SelectContent>
+                    {invoiceOptions.map((invoice: any) => <SelectItem key={invoice.id} value={invoice.id}>{invoice.invoice_number} · {invoice.vendor_name || "Unknown vendor"}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              {extractedLicenseItems.length > 1 && <div className="space-y-1"><Label>License item</Label>
+                <Select value={selectedLicenseIndex} onValueChange={setSelectedLicenseIndex}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>{extractedLicenseItems.map((item: any, index: number) => <SelectItem key={`${item.product_name || "license"}-${index}`} value={String(index)}>{item.product_name || `License item ${index + 1}`}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>}
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={fetchFromInvoice} disabled={!selectedExtractedLicense}>
+              <FileInput className="mr-2 h-4 w-4" />Fetch License Details
+            </Button>
+            {invoiceOptions.length === 0 && !invoicesLoading && <p className="text-xs text-muted-foreground">No uploaded invoices with extracted software license details were found.</p>}
+          </div>}
           <div className="col-span-2"><Label>Product Name *</Label><Input value={form.product_name || ""} onChange={(e) => setForm({ ...form, product_name: e.target.value })} /></div>
           <div><Label>Publisher</Label><Input value={form.publisher || ""} onChange={(e) => setForm({ ...form, publisher: e.target.value })} placeholder="Microsoft, Adobe..." /></div>
           <div><Label>Type</Label>
@@ -130,6 +200,7 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
           <div><Label>Seats Total</Label><Input type="number" value={form.seats_total || 0} onChange={(e) => setForm({ ...form, seats_total: Number(e.target.value) })} /></div>
           <div><Label>Seats Used</Label><Input type="number" value={form.seats_used || 0} onChange={(e) => setForm({ ...form, seats_used: Number(e.target.value) })} /></div>
           <div><Label>Purchase Date</Label><Input type="date" value={form.purchase_date || ""} onChange={(e) => setForm({ ...form, purchase_date: e.target.value })} /></div>
+          <div><Label>License Start Date</Label><Input type="date" value={form.start_date || ""} onChange={(e) => setForm({ ...form, start_date: e.target.value })} /></div>
           <div><Label>Expiry Date</Label><Input type="date" value={form.expiry_date || ""} onChange={(e) => setForm({ ...form, expiry_date: e.target.value })} /></div>
           <div><Label>Cost</Label><Input type="number" value={form.cost || 0} onChange={(e) => setForm({ ...form, cost: Number(e.target.value) })} /></div>
           <div><Label>Status</Label>

@@ -208,25 +208,41 @@ serve(async (req) => {
 
     const formData = await req.formData();
     const invoiceId = String(formData.get('invoice_id') || '');
+    const action = String(formData.get('action') || '');
     let file = formData.get('file') as File | null;
 
     // Existing invoices can be re-scanned from their private storage object so
     // license import also works for invoices uploaded before this extraction feature.
-    if (invoiceId && formData.get('action') === 'extract-software-license') {
+    if (action === 'extract-software-license' && !invoiceId) {
+      return new Response(JSON.stringify({ error: 'Missing invoice_id for license extraction' }), {
+        status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+
+    if (action === 'extract-software-license') {
       const { data: existingInvoice, error: invoiceLookupError } = await supabaseClient
         .from('invoices')
         .select('id, invoice_file_url')
         .eq('id', invoiceId)
         .maybeSingle();
-      if (invoiceLookupError || !existingInvoice?.invoice_file_url) {
-        return new Response(JSON.stringify({ error: 'Invoice PDF was not found' }), {
+      if (invoiceLookupError) throw invoiceLookupError;
+      if (!existingInvoice) {
+        return new Response(JSON.stringify({ error: 'Invoice was not found. Refresh the license dialog and try again.' }), {
+          status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        });
+      }
+      if (!existingInvoice.invoice_file_url) {
+        return new Response(JSON.stringify({ error: 'This invoice does not have an uploaded PDF attached.' }), {
           status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
         });
       }
       const { data: invoicePdf, error: downloadError } = await supabaseClient.storage
         .from('invoices')
         .download(existingInvoice.invoice_file_url);
-      if (downloadError || !invoicePdf) throw downloadError || new Error('Unable to read invoice PDF');
+      if (downloadError || !invoicePdf) {
+        console.error('Invoice PDF download failed:', downloadError);
+        throw new Error(`Unable to read the uploaded invoice PDF: ${downloadError?.message || 'file not found in invoices storage'}`);
+      }
       file = new File([invoicePdf], existingInvoice.invoice_file_url, { type: 'application/pdf' });
     }
 
@@ -266,7 +282,7 @@ serve(async (req) => {
     const { software_licenses: extractedLicenses = [], ...safeParsedData } = parsedData;
     console.log('Parsed invoice data:', safeParsedData);
 
-    if (invoiceId && formData.get('action') === 'extract-software-license') {
+    if (action === 'extract-software-license') {
       const softwareLicenseDetails = Array.isArray(extractedLicenses) ? extractedLicenses : [];
       const { error: updateError } = await supabaseClient
         .from('invoices')

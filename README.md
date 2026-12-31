@@ -16,11 +16,12 @@ The project site URL is `https://kumarchitnis-cpu.github.io/itasssetmanagement/`
 
 ## Procurement feature rollout
 
-The sourcing-event, invoice approval, three-way match, and payment-hold controls require the Supabase migrations and updated `rfq-public` Edge Function to be deployed along with the frontend:
+The sourcing-event, invoice approval, three-way match, payment-hold, and software-license extraction features require the Supabase migrations and updated Edge Functions to be deployed along with the frontend:
 
 ```sh
 supabase db push
 supabase functions deploy rfq-public
+supabase functions deploy upload-invoice
 npm run build
 ```
 

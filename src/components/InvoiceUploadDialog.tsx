@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/hooks/use-toast";
 import { Upload } from "lucide-react";
+import { getApiBaseUrl } from "@/lib/apiBaseUrl";
 
 interface InvoiceUploadDialogProps {
   open: boolean;
@@ -34,6 +35,113 @@ export interface InvoiceUploadResult {
   parsedData: Record<string, unknown>;
 }
 
+interface InvoiceApiUploadResponse {
+  invoiceData: InvoiceUploadResult["invoiceData"];
+  parsedData: Record<string, unknown>;
+  assetData?: unknown;
+  warnings?: string[];
+}
+
+type UploadStage = "idle" | "uploading" | "extracting";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isInvoiceUploadRecord(value: Record<string, unknown>): value is InvoiceUploadResult["invoiceData"] {
+  return typeof value.id === "string"
+    && (value.invoice_number === undefined || value.invoice_number === null || typeof value.invoice_number === "string")
+    && (value.invoice_date === undefined || value.invoice_date === null || typeof value.invoice_date === "string")
+    && (value.vendor_name === undefined || value.vendor_name === null || typeof value.vendor_name === "string")
+    && (value.po_id === undefined || value.po_id === null || typeof value.po_id === "string")
+    && (value.po_number_text === undefined || value.po_number_text === null || typeof value.po_number_text === "string");
+}
+
+function uploadInvoiceToApi(
+  file: File,
+  accessToken: string,
+  idempotencyKey: string,
+  onProgress: (progress: number) => void,
+  onProcessing: () => void,
+): Promise<InvoiceApiUploadResponse> {
+  const apiBaseUrl = getApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+  const expectedMimeTypeByExtension: Record<string, string> = {
+    pdf: "application/pdf",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    png: "image/png",
+    webp: "image/webp",
+  };
+  const extension = file.name.split(".").pop()?.toLowerCase() || "";
+  const expectedMimeType = expectedMimeTypeByExtension[extension];
+  if (!expectedMimeType) {
+    return Promise.reject(new Error("Choose a PDF, JPG, PNG, or WebP invoice."));
+  }
+  if (file.type && file.type !== expectedMimeType && file.type !== "application/octet-stream") {
+    return Promise.reject(new Error("The file extension does not match its MIME type."));
+  }
+
+  const uploadFile = file.type === expectedMimeType
+    ? file
+    : new File([file], file.name, { type: expectedMimeType, lastModified: file.lastModified });
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${apiBaseUrl}/api/invoices/upload`);
+    xhr.setRequestHeader("Authorization", `Bearer ${accessToken}`);
+    xhr.setRequestHeader("Idempotency-Key", idempotencyKey);
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    });
+    xhr.upload.addEventListener("load", onProcessing);
+    xhr.addEventListener("error", () => {
+      reject(new Error("The invoice API connection failed. Check the invoice list before retrying."));
+    });
+    xhr.addEventListener("abort", () => {
+      reject(new Error("The invoice request was interrupted. Check the invoice list before retrying."));
+    });
+    xhr.addEventListener("load", () => {
+      let body: unknown;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        reject(new Error(`The invoice API returned an invalid response (HTTP ${xhr.status}).`));
+        return;
+      }
+
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const errorBody = isRecord(body) && isRecord(body.error) ? body.error : {};
+        const message = typeof errorBody.message === "string"
+          ? errorBody.message
+          : "Invoice upload and extraction failed.";
+        reject(new Error(message));
+        return;
+      }
+
+      const data = isRecord(body) && isRecord(body.data) ? body.data : null;
+      if (!data || !isRecord(data.invoiceData) || !isInvoiceUploadRecord(data.invoiceData) || !isRecord(data.parsedData)) {
+        reject(new Error("The invoice API response did not include the saved invoice details."));
+        return;
+      }
+
+      resolve({
+        invoiceData: data.invoiceData,
+        parsedData: data.parsedData,
+        assetData: data.assetData,
+        warnings: Array.isArray(data.warnings)
+          ? data.warnings.filter((warning): warning is string => typeof warning === "string")
+          : [],
+      });
+    });
+
+    const formData = new FormData();
+    formData.append("file", uploadFile);
+    xhr.send(formData);
+  });
+}
+
 export function InvoiceUploadDialog({
   open,
   onOpenChange,
@@ -41,12 +149,17 @@ export function InvoiceUploadDialog({
   onInvoiceUploaded,
 }: InvoiceUploadDialogProps) {
   const [file, setFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
+  const [uploadStage, setUploadStage] = useState<UploadStage>("idle");
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null);
+  const uploading = uploadStage !== "idle";
   const queryClient = useQueryClient();
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       setFile(e.target.files[0]);
+      setIdempotencyKey(crypto.randomUUID());
+      setUploadProgress(0);
     }
   };
 
@@ -56,27 +169,23 @@ export function InvoiceUploadDialog({
       return;
     }
 
-    // Client-side validation
-    const maxSize = 10 * 1024 * 1024; // 10MB
+    const maxSize = 15 * 1024 * 1024;
     if (file.size > maxSize) {
       toast({ 
         title: "File too large", 
-        description: "Maximum file size is 10MB",
+        description: "Maximum file size is 15MB",
         variant: "destructive" 
       });
       return;
     }
 
-    if (file.type !== 'application/pdf') {
-      toast({ 
-        title: "Invalid file type", 
-        description: "Only PDF files are allowed",
-        variant: "destructive" 
-      });
+    if (!idempotencyKey) {
+      toast({ title: "Unable to start upload", description: "Reselect the invoice and retry.", variant: "destructive" });
       return;
     }
 
-    setUploading(true);
+    setUploadStage("uploading");
+    setUploadProgress(0);
 
     try {
       const sessionResponse = await supabase.auth.getSession();
@@ -86,38 +195,13 @@ export function InvoiceUploadDialog({
         throw new Error('Unable to authenticate user. Please sign in again.');
       }
 
-      const formData = new FormData();
-      formData.append('file', file);
-
-      toast({ 
-        title: "Processing invoice...", 
-        description: "Extracting invoice data with AI" 
-      });
-
-      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/upload-invoice`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: formData,
-      });
-
-      const responseText = await response.text();
-      let responseData: any;
-      try {
-        responseData = JSON.parse(responseText);
-      } catch {
-        responseData = { error: responseText };
-      }
-
-      if (!response.ok) {
-        const errorMessage = responseData?.error || responseData?.message || `Upload failed with status ${response.status}`;
-        throw new Error(errorMessage);
-      }
-
-      if (responseData?.error) {
-        throw new Error(responseData.error);
-      }
+      const responseData = await uploadInvoiceToApi(
+        file,
+        accessToken,
+        idempotencyKey,
+        setUploadProgress,
+        () => setUploadStage("extracting"),
+      );
 
       const invoiceNumber = responseData.parsedData?.invoice_number || 'Invoice number not found';
       const assetCreated = responseData.assetData ? ` • Asset auto-created (${responseData.parsedData?.make || ''} ${responseData.parsedData?.model || ''})` : '';
@@ -137,23 +221,24 @@ export function InvoiceUploadDialog({
       }
 
       toast({ 
-        title: "Invoice uploaded successfully",
-        description: `${invoiceNumber}${assetCreated} ${serialFound} ${licensesFound ? `${licensesFound} software license item(s) extracted.` : 'No software license items detected.'}`
+        title: responseData.warnings?.length ? "Invoice uploaded with warnings" : "Invoice uploaded successfully",
+        description: `${invoiceNumber}${assetCreated} ${serialFound} ${licensesFound ? `${licensesFound} software license item(s) extracted.` : 'No software license items detected.'}${responseData.warnings?.length ? ` ${responseData.warnings.join(" ")}` : ""}`
       });
       // Refresh invoices list so other components (AssetDialog) see the new invoice
-      try { queryClient.invalidateQueries({ queryKey: ["invoices"] }); } catch (e) { /* ignore */ }
+      void queryClient.invalidateQueries({ queryKey: ["invoices"] });
       onSuccess();
       onOpenChange(false);
       setFile(null);
-    } catch (error: any) {
+      setIdempotencyKey(null);
+    } catch (error) {
       console.error('Invoice upload failed:', error);
       toast({
         title: "Upload failed",
-        description: error.message || 'Edge function returned a non-2xx status code',
+        description: error instanceof Error ? error.message : "The invoice could not be uploaded.",
         variant: "destructive",
       });
     } finally {
-      setUploading(false);
+      setUploadStage("idle");
     }
   };
 
@@ -178,11 +263,12 @@ export function InvoiceUploadDialog({
             </ul>
           </div>
           <div>
-            <Label htmlFor="invoice-file">Select Invoice File (PDF)</Label>
+            <Label htmlFor="invoice-file">Select Invoice File</Label>
             <Input
               id="invoice-file"
               type="file"
-              accept=".pdf"
+              accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
+              disabled={uploading}
               onChange={handleFileChange}
             />
           </div>
@@ -191,13 +277,24 @@ export function InvoiceUploadDialog({
               Selected: {file.name}
             </p>
           )}
+          {uploading && (
+            <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
+              {uploadStage === "uploading"
+                ? `Uploading invoice... ${uploadProgress}%`
+                : "Upload complete. Extracting and saving invoice..."}
+            </p>
+          )}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" disabled={uploading} onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
             <Button onClick={handleUpload} disabled={uploading || !file}>
               <Upload className="mr-2 h-4 w-4" />
-              {uploading ? "Scanning & Uploading..." : "Upload & Scan"}
+              {uploadStage === "uploading"
+                ? `Uploading ${uploadProgress}%`
+                : uploadStage === "extracting"
+                  ? "Extracting & Saving..."
+                  : "Upload & Scan"}
             </Button>
           </div>
         </div>

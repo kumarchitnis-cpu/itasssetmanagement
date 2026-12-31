@@ -36,12 +36,23 @@ describe("invoice extraction", () => {
         seats_total: 3,
       }], {
         vendor_name: "BigBasket",
+        vendor_gstin: "29ABCDE1234F1Z5",
         invoice_number: "INV-100",
         invoice_date: "2026-01-15",
+        due_date: "2026-02-14",
         po_number: "PO-10",
+        invoice_subtotal: 100,
         total_gst: 18,
         total_amount: 118,
         currency: "INR",
+        line_items: [{
+          description: "Annual software license",
+          quantity: 1,
+          unit_price: 100,
+          taxable_amount: 100,
+          total_amount: 118,
+          hsn_sac_code: "998314",
+        }],
       });
     };
 
@@ -54,12 +65,23 @@ describe("invoice extraction", () => {
 
     expect(details.invoice_details).toMatchObject({
       vendor_name: "BigBasket",
+      vendor_gstin: "29ABCDE1234F1Z5",
       invoice_number: "INV-100",
       invoice_date: "2026-01-15",
+      due_date: "2026-02-14",
       po_number: "PO-10",
+      invoice_subtotal: 100,
       total_gst: 18,
       total_amount: 118,
       currency: "INR",
+      line_items: [{
+        description: "Annual software license",
+        quantity: 1,
+        unit_price: 100,
+        taxable_amount: 100,
+        total_amount: 118,
+        hsn_sac_code: "998314",
+      }],
     });
     expect(details.software_license_details).toEqual([{
       product_name: "BigBasket Suite",

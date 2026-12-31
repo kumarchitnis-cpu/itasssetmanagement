@@ -4,11 +4,25 @@ import { ApiError } from "../utils/response.js";
 const nullableText = z.string().nullable().optional();
 const nullableNumber = z.number().nullable().optional();
 
+const invoiceLineItemSchema = z.object({
+  description: nullableText,
+  quantity: nullableNumber,
+  unit_price: nullableNumber,
+  taxable_amount: nullableNumber,
+  total_amount: nullableNumber,
+  hsn_sac_code: nullableText,
+}).strict();
+
 const invoiceDetailsSchema = z.object({
   vendor_name: nullableText,
+  vendor_gstin: nullableText,
   invoice_number: nullableText,
   invoice_date: nullableText,
+  due_date: nullableText,
   po_number: nullableText,
+  item_description: nullableText,
+  hsn: nullableText,
+  quantity: nullableNumber,
   invoice_subtotal: nullableNumber,
   taxable_amount: nullableNumber,
   unit_price: nullableNumber,
@@ -18,6 +32,14 @@ const invoiceDetailsSchema = z.object({
   total_gst: nullableNumber,
   total_amount: nullableNumber,
   currency: nullableText,
+  bank_name: nullableText,
+  bank_account_number: nullableText,
+  bank_ifsc: nullableText,
+  bank_branch: nullableText,
+  make: nullableText,
+  model: nullableText,
+  serial_number: nullableText,
+  line_items: z.array(invoiceLineItemSchema).optional(),
 }).strict();
 
 const licenseDetailSchema = z.object({
@@ -119,11 +141,15 @@ export async function extractInvoiceData(
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   const prompt = [
-    "Analyze this invoice and extract the vendor name, invoice number, invoice date, purchase order reference,",
-    "subtotal/taxable amount, unit price, CGST, SGST, IGST, total GST, grand total, and currency when printed.",
+    "Analyze this invoice and extract vendor name, vendor GSTIN, invoice number, invoice date, due date,",
+    "purchase order reference, item description, HSN/SAC, invoice quantity, subtotal, taxable amount, CGST, SGST,",
+    "IGST, total GST, grand total, currency, bank name, bank account number, IFSC, bank branch, make, model,",
+    "and serial number when printed.",
+    "Extract each printed line item with its description, quantity, unit price, taxable amount, total, and HSN/SAC code.",
     "Also extract each explicitly listed software/license item: product name, description, publisher,",
     "license type, quantity/seats, unit price, line cost, license key, start date, expiry date, support term,",
-    "and HSN code when present. Do not infer missing values. Return an empty software_licenses array when none exist.",
+    "and HSN code when present. Do not infer missing values; omit unavailable fields and return an empty line_items",
+    "or software_licenses array when the invoice contains no such items.",
   ].join(" ");
   const fileDataUrl = `data:${mimeType};base64,${file.toString("base64")}`;
 
@@ -162,9 +188,14 @@ export async function extractInvoiceData(
                     type: "object",
                     properties: {
                       vendor_name: { type: "string" },
+                      vendor_gstin: { type: "string" },
                       invoice_number: { type: "string" },
                       invoice_date: { type: "string" },
+                      due_date: { type: "string" },
                       po_number: { type: "string" },
+                      item_description: { type: "string" },
+                      hsn: { type: "string" },
+                      quantity: { type: "number" },
                       invoice_subtotal: { type: "number" },
                       taxable_amount: { type: "number" },
                       unit_price: { type: "number" },
@@ -174,6 +205,28 @@ export async function extractInvoiceData(
                       total_gst: { type: "number" },
                       total_amount: { type: "number" },
                       currency: { type: "string" },
+                      bank_name: { type: "string" },
+                      bank_account_number: { type: "string" },
+                      bank_ifsc: { type: "string" },
+                      bank_branch: { type: "string" },
+                      make: { type: "string" },
+                      model: { type: "string" },
+                      serial_number: { type: "string" },
+                      line_items: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          properties: {
+                            description: { type: "string" },
+                            quantity: { type: "number" },
+                            unit_price: { type: "number" },
+                            taxable_amount: { type: "number" },
+                            total_amount: { type: "number" },
+                            hsn_sac_code: { type: "string" },
+                          },
+                          additionalProperties: false,
+                        },
+                      },
                     },
                     additionalProperties: false,
                   },

@@ -1,6 +1,6 @@
 export interface InvoiceStorageClient {
   from(bucket: string): {
-    download(path: string): Promise<{
+    download(path: string): PromiseLike<{
       data: Blob | null;
       error: { message: string } | null;
     }>;

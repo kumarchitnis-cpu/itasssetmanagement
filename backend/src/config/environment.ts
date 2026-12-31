@@ -4,13 +4,14 @@ const environmentSchema = z.object({
   PORT: z.coerce.number().int().positive().default(5000),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   SUPABASE_URL: z.string().url(),
+  SUPABASE_PUBLISHABLE_KEY: z.string().min(1),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
   FRONTEND_URL: z
     .string()
     .min(1)
     .transform((value) => value.split(",").map((origin) => origin.trim()))
     .pipe(z.array(z.string().url()).min(1)),
-  MAX_FILE_SIZE_MB: z.coerce.number().positive().max(100).default(15),
+  MAX_FILE_SIZE_MB: z.coerce.number().positive().max(15).default(15),
   LOVABLE_API_KEY: z.string().optional().default(""),
 });
 

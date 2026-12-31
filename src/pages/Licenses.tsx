@@ -16,6 +16,7 @@ import { toast } from "@/hooks/use-toast";
 import { StatsCard } from "@/components/StatsCard";
 import { CalendarClock, Package as PkgIcon } from "lucide-react";
 import { downloadInvoiceAttachment } from "@/lib/invoiceStorage";
+import { getApiBaseUrl } from "@/lib/apiBaseUrl";
 import { InvoiceUploadDialog, type InvoiceUploadResult } from "@/components/InvoiceUploadDialog";
 
 function getInvoiceQueryErrorMessage(error: unknown): string {
@@ -214,10 +215,7 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session?.access_token) throw new Error("Please sign in again and retry.");
-        const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
-        if (!apiBaseUrl) {
-          throw new Error("Invoice extraction API is not configured. Set VITE_API_BASE_URL and rebuild the frontend.");
-        }
+        const apiBaseUrl = getApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
         const { blob, storageKey } = await downloadInvoiceAttachment(
           supabase.storage,
@@ -248,7 +246,7 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
 
         const request = new FormData();
         request.append("file", new File([blob], fileName, { type: fileType }));
-        const response = await fetch(`${apiBaseUrl.replace(/\/+$/, "")}/api/invoices/extract`, {
+        const response = await fetch(`${apiBaseUrl}/api/invoices/extract`, {
           method: "POST",
           headers: { Authorization: `Bearer ${session.access_token}` },
           body: request,

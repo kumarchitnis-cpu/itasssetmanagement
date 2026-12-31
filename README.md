@@ -7,7 +7,7 @@ The `main` branch is published automatically to GitHub Pages by `.github/workflo
 1. In the GitHub repository, add these repository secrets under **Settings → Secrets and variables → Actions**:
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_PUBLISHABLE_KEY`
-2. To enable the Node invoice extraction API, add the non-secret repository variable `VITE_API_BASE_URL` with the Render service URL.
+2. After creating the Render backend, add the non-secret repository Actions variable `VITE_API_BASE_URL` with its actual absolute service origin, without a path. The Pages workflow blocks deployment if it is unset, malformed, or still set to the `.env.example` placeholder.
 3. Under **Settings → Pages**, set the build and deployment source to **GitHub Actions**.
 4. Push to `main` or run **Deploy to GitHub Pages** from the Actions tab.
 

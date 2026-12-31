@@ -10,8 +10,8 @@ npm test
 npm run build
 ```
 
-The current automated tests cover health behavior, authentication and role gating, the schema-verification block for persistence routes, MIME/extension and file-signature validation for PDF/PNG/JPEG, upload-size enforcement, storage-key resolution and missing-object errors, mocked Lovable Gateway invoice/license extraction results, provider retries, and timeout handling. The extraction endpoint does not write invoice records. No integration tests use production files or records.
+The current automated tests cover health behavior, authentication and role gating, RLS-scoped invoice list/detail access, pagination validation, idempotent private Storage upload/replay, upload-to-extraction-to-insert mapping restricted to approved columns, vendor-aware duplicate preflight and global duplicate conflicts, duplicate cleanup, missing required extraction fields and cleanup, asset/audit/warranty side effects, MIME/extension and file-signature validation, upload-size enforcement, mocked Lovable Gateway extraction, provider retries, and timeout handling. API tests use mocks and do not access production files or records.
 
 ## Required staging coverage before cutover
 
-Use a staging Supabase project or a staging-only dataset. Do not run test uploads, inserts, or destructive tests against production. The browser download path and extraction endpoint are unit-tested with fake storage/provider responses; actual historical and newly uploaded invoice files still require staging end-to-end verification after Render configuration. The existing Edge upload flow currently accepts PDF only. Never include real invoice contents or secrets in test logs.
+Use a staging Supabase project or staging-only dataset. Do not run test uploads, inserts, or destructive tests against production. Current tests mock Storage, database, and provider responses; actual private-bucket policies, RLS behavior, historical invoice files, asset side effects, and newly uploaded files still require staging end-to-end verification after Render configuration. Never include real invoice contents or secrets in test logs.

@@ -7,11 +7,16 @@ import { createUploadMiddleware, verifyUploadedFileSignature } from "../middlewa
 
 export function createInvoiceRouter(supabase: SupabaseClient, environment: Environment): Router {
   const router = Router();
-  const invoiceController = createInvoiceController(environment.LOVABLE_API_KEY);
+  const invoiceController = createInvoiceController(environment.LOVABLE_API_KEY, supabase);
 
-  router.use(authenticate(supabase));
+  router.use(authenticate(supabase, environment));
   router.use(authorizeInvoiceManager(supabase));
-  router.post("/upload", invoiceController.upload);
+  router.post(
+    "/upload",
+    createUploadMiddleware(environment.MAX_FILE_SIZE_MB).single("file"),
+    verifyUploadedFileSignature,
+    invoiceController.upload,
+  );
   router.post(
     "/extract",
     createUploadMiddleware(environment.MAX_FILE_SIZE_MB).single("file"),

@@ -78,6 +78,22 @@ describe("invoice upload validation", () => {
     expect(response.body.error.code).toBe("UNSUPPORTED_FILE_TYPE");
   });
 
+  it("rejects multiple invoice files as an invalid multipart request", async () => {
+    const response = await request(createUploadApp(15))
+      .post("/upload")
+      .attach("file", Buffer.from("%PDF-1.7\n"), {
+        filename: "invoice.pdf",
+        contentType: "application/pdf",
+      })
+      .attach("file", Buffer.from("%PDF-1.7\n"), {
+        filename: "second-invoice.pdf",
+        contentType: "application/pdf",
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("INVALID_MULTIPART_REQUEST");
+  });
+
   it("enforces the configured upload size before processing the file", async () => {
     const response = await request(createUploadApp(0.000001))
       .post("/upload")

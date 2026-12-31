@@ -9,3 +9,15 @@ export function createSupabaseAdminClient(environment: Environment) {
     },
   });
 }
+
+export function createSupabaseUserClient(environment: Environment, accessToken: string) {
+  return createClient(environment.SUPABASE_URL, environment.SUPABASE_PUBLISHABLE_KEY, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+    global: {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+  });
+}

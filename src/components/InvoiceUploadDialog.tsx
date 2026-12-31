@@ -17,12 +17,28 @@ interface InvoiceUploadDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess: () => void;
+  onInvoiceUploaded?: (result: InvoiceUploadResult) => void;
+}
+
+export interface InvoiceUploadResult {
+  invoiceData: {
+    id: string;
+    invoice_number?: string | null;
+    invoice_date?: string | null;
+    vendor_name?: string | null;
+    vendor_id?: string | null;
+    po_id?: string | null;
+    po_number_text?: string | null;
+    software_license_details?: unknown;
+  };
+  parsedData: Record<string, unknown>;
 }
 
 export function InvoiceUploadDialog({
   open,
   onOpenChange,
   onSuccess,
+  onInvoiceUploaded,
 }: InvoiceUploadDialogProps) {
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -107,6 +123,18 @@ export function InvoiceUploadDialog({
       const assetCreated = responseData.assetData ? ` • Asset auto-created (${responseData.parsedData?.make || ''} ${responseData.parsedData?.model || ''})` : '';
       const serialFound = responseData.parsedData?.serial_number ? 'Serial number detected and saved.' : 'No serial number detected in invoice.';
       const licensesFound = Array.isArray(responseData.parsedData?.software_licenses) ? responseData.parsedData.software_licenses.length : 0;
+
+      if (onInvoiceUploaded && typeof responseData.invoiceData?.id === "string") {
+        const parsedData = responseData.parsedData
+          && typeof responseData.parsedData === "object"
+          && !Array.isArray(responseData.parsedData)
+          ? responseData.parsedData as Record<string, unknown>
+          : {};
+        onInvoiceUploaded({
+          invoiceData: responseData.invoiceData,
+          parsedData,
+        });
+      }
 
       toast({ 
         title: "Invoice uploaded successfully",

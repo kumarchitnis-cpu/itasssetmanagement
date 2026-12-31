@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -11,11 +11,12 @@ import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Plus, Key, Users, Trash2, FileInput } from "lucide-react";
+import { Plus, Key, Users, Trash2, FileInput, Upload } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { StatsCard } from "@/components/StatsCard";
 import { CalendarClock, Package as PkgIcon } from "lucide-react";
 import { downloadInvoiceAttachment } from "@/lib/invoiceStorage";
+import { InvoiceUploadDialog, type InvoiceUploadResult } from "@/components/InvoiceUploadDialog";
 
 function getInvoiceQueryErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -110,7 +111,10 @@ export default function Licenses() {
 
 function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
   const [form, setForm] = useState<any>({ status: "Active", seats_total: 1, seats_used: 0 });
+  const queryClient = useQueryClient();
   const [selectedInvoiceId, setSelectedInvoiceId] = useState("");
+  const [uploadedInvoice, setUploadedInvoice] = useState<any>(null);
+  const [uploadInvoiceOpen, setUploadInvoiceOpen] = useState(false);
   const [selectedLicenseIndex, setSelectedLicenseIndex] = useState("0");
   const [entryMode, setEntryMode] = useState<"choose" | "invoice" | "manual">("choose");
   const [hasFetchedInvoice, setHasFetchedInvoice] = useState(false);
@@ -137,12 +141,18 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
       return data || [];
     },
   });
-  const selectedInvoice = invoiceOptions.find((invoice: any) => invoice.id === selectedInvoiceId) as any;
+  const selectedInvoice = (invoiceOptions.find((invoice: any) => invoice.id === selectedInvoiceId)
+    || (uploadedInvoice?.id === selectedInvoiceId ? uploadedInvoice : null)) as any;
+  const invoiceChoices = uploadedInvoice && !invoiceOptions.some((invoice: any) => invoice.id === uploadedInvoice.id)
+    ? [uploadedInvoice, ...invoiceOptions]
+    : invoiceOptions;
   const extractedLicenseItems = (fetchedItems?.invoiceId === selectedInvoiceId ? fetchedItems.items : []) as any[];
   useMemo(() => {
     if (open) {
       setForm(lic || { status: "Active", seats_total: 1, seats_used: 0, license_type: "Subscription" });
       setSelectedInvoiceId("");
+      setUploadedInvoice(null);
+      setUploadInvoiceOpen(false);
       setSelectedLicenseIndex("0");
       setEntryMode(lic ? "manual" : "choose");
       setHasFetchedInvoice(false);
@@ -150,6 +160,46 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
       setFetchedInvoiceDetails(null);
     }
   }, [open, lic]);
+  const applyLicenseItem = (item: any, invoiceDetails: Record<string, unknown>, invoice: any) => {
+    const invoiceNumber = String(invoiceDetails.invoice_number || invoice.invoice_number || "");
+    const vendorName = String(invoiceDetails.vendor_name || invoice.vendor_name || "");
+    const invoiceDate = String(invoiceDetails.invoice_date || invoice.invoice_date || "");
+    const unitPrice = item.unit_price ?? invoiceDetails.unit_price;
+    const notes = [
+      item.support_term ? `Support / subscription term: ${item.support_term}` : "",
+      `Imported from invoice ${invoiceNumber}`,
+      vendorName ? `Vendor: ${vendorName}` : "",
+      invoiceDetails.po_number ? `PO reference: ${invoiceDetails.po_number}` : "",
+      unitPrice != null ? `Unit price: ${unitPrice} ${invoiceDetails.currency || ""}`.trim() : "",
+      invoiceDetails.cgst_amount != null ? `CGST: ${invoiceDetails.cgst_amount}` : "",
+      invoiceDetails.sgst_amount != null ? `SGST: ${invoiceDetails.sgst_amount}` : "",
+      invoiceDetails.igst_amount != null ? `IGST: ${invoiceDetails.igst_amount}` : "",
+      invoiceDetails.total_gst != null ? `Total GST: ${invoiceDetails.total_gst}` : "",
+      invoiceDetails.total_amount != null
+        ? `Invoice total: ${invoiceDetails.total_amount} ${invoiceDetails.currency || ""}`.trim()
+        : "",
+    ].filter(Boolean).join("\n");
+    const printedType = String(item.license_type || "").toLowerCase();
+    const licenseType = ["Perpetual", "Subscription", "Volume", "OEM", "Trial"].find((type) => printedType.includes(type.toLowerCase())) || "Subscription";
+    setForm((current: any) => ({
+      ...current,
+      product_name: item.product_name || current.product_name || "",
+      publisher: item.publisher || vendorName || current.publisher || "",
+      license_key: item.license_key || "",
+      license_type: licenseType,
+      seats_total: item.seats_total ?? item.quantity ?? current.seats_total ?? 1,
+      start_date: item.start_date || current.start_date || null,
+      purchase_date: invoiceDate || current.purchase_date || null,
+      expiry_date: item.expiry_date || current.expiry_date || null,
+      cost: item.cost ?? unitPrice ?? current.cost ?? 0,
+      vendor_id: invoice.vendor_id || current.vendor_id || null,
+      po_id: invoice.po_id || current.po_id || null,
+      notes,
+    }));
+    setHasFetchedInvoice(true);
+    setEntryMode("invoice");
+    toast({ title: "License details fetched", description: `Fields filled from invoice ${invoiceNumber}. Review before saving.` });
+  };
   const fetchFromInvoice = async () => {
     if (!selectedInvoice) {
       toast({ title: "Select an invoice", variant: "destructive" });
@@ -247,44 +297,41 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
       toast({ title: "Select an invoice license item", variant: "destructive" });
       return;
     }
-    const invoiceDetails = invoiceDetailsForForm;
-    const invoiceNumber = String(invoiceDetails.invoice_number || selectedInvoice.invoice_number || "");
-    const vendorName = String(invoiceDetails.vendor_name || selectedInvoice.vendor_name || "");
-    const invoiceDate = String(invoiceDetails.invoice_date || selectedInvoice.invoice_date || "");
-    const unitPrice = item.unit_price ?? invoiceDetails.unit_price;
-    const notes = [
-      item.support_term ? `Support / subscription term: ${item.support_term}` : "",
-      `Imported from invoice ${invoiceNumber}`,
-      vendorName ? `Vendor: ${vendorName}` : "",
-      invoiceDetails.po_number ? `PO reference: ${invoiceDetails.po_number}` : "",
-      unitPrice != null ? `Unit price: ${unitPrice} ${invoiceDetails.currency || ""}`.trim() : "",
-      invoiceDetails.cgst_amount != null ? `CGST: ${invoiceDetails.cgst_amount}` : "",
-      invoiceDetails.sgst_amount != null ? `SGST: ${invoiceDetails.sgst_amount}` : "",
-      invoiceDetails.igst_amount != null ? `IGST: ${invoiceDetails.igst_amount}` : "",
-      invoiceDetails.total_gst != null ? `Total GST: ${invoiceDetails.total_gst}` : "",
-      invoiceDetails.total_amount != null
-        ? `Invoice total: ${invoiceDetails.total_amount} ${invoiceDetails.currency || ""}`.trim()
-        : "",
-    ].filter(Boolean).join("\n");
-    const printedType = String(item.license_type || "").toLowerCase();
-    const licenseType = ["Perpetual", "Subscription", "Volume", "OEM", "Trial"].find((type) => printedType.includes(type.toLowerCase())) || "Subscription";
-    setForm((current: any) => ({
-      ...current,
-      product_name: item.product_name || current.product_name || "",
-      publisher: item.publisher || vendorName || current.publisher || "",
-      license_key: item.license_key || "",
-      license_type: licenseType,
-      seats_total: item.seats_total ?? item.quantity ?? current.seats_total ?? 1,
-      start_date: item.start_date || current.start_date || null,
-      purchase_date: invoiceDate || current.purchase_date || null,
-      expiry_date: item.expiry_date || current.expiry_date || null,
-      cost: item.cost ?? unitPrice ?? current.cost ?? 0,
-      vendor_id: selectedInvoice.vendor_id || current.vendor_id || null,
-      po_id: selectedInvoice.po_id || current.po_id || null,
-      notes,
-    }));
-    setHasFetchedInvoice(true);
-    toast({ title: "License details fetched", description: `Fields filled from invoice ${selectedInvoice.invoice_number}. Review before saving.` });
+    applyLicenseItem(item, invoiceDetailsForForm, selectedInvoice);
+  };
+
+  const handleInvoiceUploaded = ({ invoiceData, parsedData }: InvoiceUploadResult) => {
+    const invoiceDetails = {
+      ...parsedData,
+      invoice_number: parsedData.invoice_number ?? invoiceData.invoice_number,
+      invoice_date: parsedData.invoice_date ?? invoiceData.invoice_date,
+      vendor_name: parsedData.vendor_name ?? invoiceData.vendor_name,
+      po_number: parsedData.po_number ?? invoiceData.po_number_text,
+    };
+    const items = Array.isArray(parsedData.software_licenses)
+      ? parsedData.software_licenses
+      : Array.isArray(invoiceData.software_license_details)
+        ? invoiceData.software_license_details
+        : [];
+
+    setUploadedInvoice(invoiceData);
+    setSelectedInvoiceId(invoiceData.id);
+    setFetchedInvoiceDetails({ invoiceId: invoiceData.id, details: invoiceDetails });
+    setFetchedItems({ invoiceId: invoiceData.id, items });
+    setSelectedLicenseIndex("0");
+    setEntryMode("invoice");
+    setHasFetchedInvoice(false);
+
+    if (!items.length) {
+      toast({ title: "Invoice uploaded; no software licenses detected", description: "You can switch to manual entry and continue." });
+      return;
+    }
+    if (items.length > 1) {
+      toast({ title: "Invoice uploaded; license items extracted", description: "Choose an item, then use its details to fill the form." });
+      return;
+    }
+
+    applyLicenseItem(items[0], invoiceDetails, invoiceData);
   };
   const save = async () => {
     if (!form.product_name) return toast({ title: "Product name required", variant: "destructive" });
@@ -297,14 +344,15 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
     toast({ title: "Saved" }); onSuccess(); onOpenChange(false);
   };
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>{lic ? "Edit License" : "New License"}</DialogTitle></DialogHeader>
         {!lic && entryMode === "choose" ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-2">
             <button type="button" onClick={() => setEntryMode("invoice")} className="rounded-lg border p-5 text-left hover:border-primary hover:bg-muted/40 transition-colors">
-              <div className="flex items-center gap-2 font-semibold"><FileInput className="h-5 w-5 text-primary" />Select from Invoice</div>
-              <p className="mt-2 text-sm text-muted-foreground">Choose an uploaded invoice and fetch its extracted software license details.</p>
+              <div className="flex items-center gap-2 font-semibold"><FileInput className="h-5 w-5 text-primary" />Use an Invoice</div>
+              <p className="mt-2 text-sm text-muted-foreground">Select an uploaded invoice or upload a new one to fill license details.</p>
             </button>
             <button type="button" onClick={() => setEntryMode("manual")} className="rounded-lg border p-5 text-left hover:border-primary hover:bg-muted/40 transition-colors">
               <div className="flex items-center gap-2 font-semibold"><Plus className="h-5 w-5 text-primary" />Manual Entry</div>
@@ -314,14 +362,28 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
         ) : <>
         {!lic && entryMode === "invoice" && <div className="rounded-lg border bg-muted/30 p-3 space-y-3">
             <div className="flex items-center gap-2 text-sm font-medium"><FileInput className="h-4 w-4" />Fetch details from uploaded invoice</div>
+            <p className="text-xs text-muted-foreground">
+              New uploads use the existing invoice scanner; detected hardware may also be added to Assets.
+            </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1"><Label>Invoice</Label>
+                <div className="flex gap-2">
                 <Select value={selectedInvoiceId} onValueChange={(value) => { setSelectedInvoiceId(value); setSelectedLicenseIndex("0"); setHasFetchedInvoice(false); }}>
                   <SelectTrigger><SelectValue placeholder={invoicesLoading ? "Loading invoices..." : "Choose invoice"} /></SelectTrigger>
                   <SelectContent>
-                    {invoiceOptions.filter((invoice: any) => invoice.invoice_file_url).map((invoice: any) => <SelectItem key={invoice.id} value={invoice.id}>{invoice.invoice_number} · {invoice.vendor_name || "Unknown vendor"}</SelectItem>)}
+                    {invoiceChoices.filter((invoice: any) => invoice.invoice_file_url).map((invoice: any) => <SelectItem key={invoice.id} value={invoice.id}>{invoice.invoice_number} · {invoice.vendor_name || "Unknown vendor"}</SelectItem>)}
                   </SelectContent>
                 </Select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="shrink-0"
+                  onClick={() => setUploadInvoiceOpen(true)}
+                  disabled={fetchingInvoice}
+                >
+                  <Upload className="mr-2 h-4 w-4" />Upload
+                </Button>
+                </div>
               </div>
               {extractedLicenseItems.length > 1 && <div className="space-y-1"><Label>License item</Label>
                 <Select value={selectedLicenseIndex} onValueChange={(value) => { setSelectedLicenseIndex(value); setHasFetchedInvoice(false); }}>
@@ -336,9 +398,9 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
             {invoicesError && <p role="alert" className="text-xs text-destructive">
               Unable to load invoices: {getInvoiceQueryErrorMessage(invoiceQueryError)}
             </p>}
-            {!invoicesError && invoiceOptions.filter((invoice: any) => invoice.invoice_file_url).length === 0 && !invoicesLoading && (
+            {!invoicesError && invoiceChoices.filter((invoice: any) => invoice.invoice_file_url).length === 0 && !invoicesLoading && (
               <p className="text-xs text-muted-foreground">
-                No uploaded invoice attachments are available. Upload a PDF from Invoices, or switch to manual entry.
+                No uploaded invoice attachments are available. Upload an invoice here or from Invoices.
               </p>
             )}
             <Button type="button" variant="ghost" size="sm" onClick={() => { setEntryMode("choose"); setHasFetchedInvoice(false); }}>Choose a different method</Button>
@@ -372,6 +434,15 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
         <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>{(lic || entryMode === "manual" || hasFetchedInvoice) && <Button onClick={save}>Save</Button>}</DialogFooter>
       </DialogContent>
     </Dialog>
+    <InvoiceUploadDialog
+      open={uploadInvoiceOpen}
+      onOpenChange={setUploadInvoiceOpen}
+      onSuccess={() => {
+        void queryClient.invalidateQueries({ queryKey: ["license-invoice-import-options"] });
+      }}
+      onInvoiceUploaded={handleInvoiceUploaded}
+    />
+    </>
   );
 }
 

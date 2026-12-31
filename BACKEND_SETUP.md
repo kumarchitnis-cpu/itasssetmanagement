@@ -1,6 +1,6 @@
 # Backend Setup
 
-This is the database-independent scaffold for the invoice API. Invoice operations intentionally return `503` until the live database schema, RLS authorization, and storage configuration are verified.
+This backend currently supports software-license extraction from an invoice file. It authenticates the Supabase token, checks the caller's admin/manager role, validates the file, and calls the existing Lovable AI Gateway provider. It does not write invoice or license records. Invoice upload, invoice persistence, list, and detail routes remain disabled until the live schema and policies are verified.
 
 ## Requirements
 
@@ -24,4 +24,4 @@ npm run build
 npm start
 ```
 
-The health endpoint is `GET http://localhost:5000/health`. Invoice routes require a valid Supabase bearer token, but remain unavailable until schema verification is complete.
+The health endpoint is `GET http://localhost:5000/health`. The extraction endpoint is `POST http://localhost:5000/api/invoices/extract` with a multipart `file` field and a valid admin/manager Supabase bearer token. Set `LOVABLE_API_KEY` to the existing provider credential to enable extraction.

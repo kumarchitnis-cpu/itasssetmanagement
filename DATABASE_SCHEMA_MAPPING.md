@@ -2,7 +2,7 @@
 
 ## Verification status
 
-**Live schema not verified.** The read-only metadata request for the configured Supabase project was denied. Local migrations/generated types provide clues only and are not sufficient to enable writes. No schema changes or production data changes have been made.
+**Live schema not verified.** The read-only metadata request for the configured Supabase project was denied. Local migrations/generated types provide clues only and are not sufficient to enable invoice persistence. No schema changes or production data changes have been made.
 
 ## Evidence in the repository
 
@@ -22,6 +22,6 @@ The generated invoice type does **not** show dedicated invoice `vendor_gstin`, `
 
 ## Required before implementing persistence
 
-Provide schema-only live metadata for the tables above, including columns/types/nullability/defaults, primary and foreign keys, unique constraints/indexes, RLS policies, and the private bucket setting/policies. Include any company/tenant columns that scope authorization or duplicate detection. Do not provide row data or credentials.
+The license-only extraction endpoint does not access invoice rows or write invoice data. The browser downloads the selected file through the existing Supabase session; the backend verifies `user_roles` and sends the file to the existing extraction provider. Full invoice persistence/list/detail endpoints still require schema-only live metadata for the tables above, including columns/types/nullability/defaults, primary and foreign keys, unique constraints/indexes, RLS policies, and private bucket settings/policies. Do not provide row data or credentials.
 
 If the live schema lacks a column required for the agreed behavior, stop and request explicit approval before any database migration. This project will not create replacement tables or alter the existing schema automatically.

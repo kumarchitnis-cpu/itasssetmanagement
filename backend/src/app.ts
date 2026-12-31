@@ -48,7 +48,7 @@ export function createApp(environment: Environment, supabase: SupabaseClient) {
     standardHeaders: true,
     legacyHeaders: false,
   }));
-  app.use("/api/invoices", createInvoiceRouter(supabase));
+  app.use("/api/invoices", createInvoiceRouter(supabase, environment));
   app.use((_request, _response, next) => {
     next(new ApiError(404, "NOT_FOUND", "The requested endpoint does not exist."));
   });

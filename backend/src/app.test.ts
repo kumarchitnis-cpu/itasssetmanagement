@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { createClient } from "@supabase/supabase-js";
 import { createApp } from "./app.js";
@@ -26,21 +26,33 @@ const environment = {
   LOVABLE_API_KEY: "",
 } satisfies Environment;
 
-function createTestApp() {
+function createTestApp(role = "manager", apiKey = environment.LOVABLE_API_KEY) {
   const supabase = createClient(
     environment.SUPABASE_URL,
     environment.SUPABASE_SERVICE_ROLE_KEY,
     {
       global: {
-        fetch: async () => new Response(JSON.stringify(testUser), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
+        fetch: async (input) => {
+          const url = String(input);
+          const body = url.includes("/auth/v1/user")
+            ? testUser
+            : url.includes("/rest/v1/user_roles")
+              ? { role }
+              : {};
+          return new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        },
       },
     },
   );
-  return createApp(environment, supabase);
+  return createApp({ ...environment, LOVABLE_API_KEY: apiKey }, supabase);
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("health endpoint", () => {
   it("reports application availability without accessing Supabase", async () => {
@@ -67,5 +79,56 @@ describe("invoice routes", () => {
 
     expect(response.status).toBe(503);
     expect(response.body.error.code).toBe("DATABASE_SCHEMA_UNVERIFIED");
+  });
+
+  it("rejects authenticated users without an invoice-manager role", async () => {
+    const response = await request(createTestApp("user"))
+      .get("/api/invoices")
+      .set("Authorization", "Bearer test-access-token");
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe("INVOICE_PERMISSION_REQUIRED");
+  });
+
+  it("requires a file on the extraction endpoint", async () => {
+    const response = await request(createTestApp())
+      .post("/api/invoices/extract")
+      .set("Authorization", "Bearer test-access-token");
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("FILE_REQUIRED");
+  });
+
+  it("returns extracted license details for an authorized uploaded PDF", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({
+      choices: [{
+        message: {
+          tool_calls: [{
+            function: {
+              name: "extract_invoice_data",
+              arguments: JSON.stringify({
+                software_licenses: [{ product_name: "BigBasket Suite", seats_total: 3 }],
+              }),
+            },
+          }],
+        },
+      }],
+    }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+
+    const response = await request(createTestApp("manager", "test-api-key"))
+      .post("/api/invoices/extract")
+      .set("Authorization", "Bearer test-access-token")
+      .attach("file", Buffer.from("%PDF-1.7\n"), {
+        filename: "invoice.pdf",
+        contentType: "application/pdf",
+      });
+
+    expect(response.status).toBe(200);
+    expect(response.body.software_license_details).toEqual([
+      { product_name: "BigBasket Suite", seats_total: 3 },
+    ]);
   });
 });

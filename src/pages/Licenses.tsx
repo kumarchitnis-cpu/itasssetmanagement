@@ -16,6 +16,14 @@ import { toast } from "@/hooks/use-toast";
 import { StatsCard } from "@/components/StatsCard";
 import { CalendarClock, Package as PkgIcon } from "lucide-react";
 
+function getInvoiceQueryErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && "message" in error && typeof error.message === "string") {
+    return error.message;
+  }
+  return "Please try again.";
+}
+
 export default function Licenses() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any | null>(null);
@@ -147,16 +155,55 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session?.access_token) throw new Error("Please sign in again and retry.");
-        const request = new FormData();
-        request.append("action", "extract-software-license");
-        request.append("invoice_id", selectedInvoice.id);
-        const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/upload-invoice`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${session.access_token}` },
-          body: request,
-        });
+        const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+        let response: Response;
+
+        if (apiBaseUrl) {
+          const { data: invoiceFile, error: downloadError } = await supabase.storage
+            .from("invoices")
+            .download(selectedInvoice.invoice_file_url);
+          if (downloadError) {
+            throw new Error(`Unable to download the stored invoice: ${downloadError.message}`);
+          }
+
+          const fileName = selectedInvoice.invoice_file_url.split("/").pop() || "invoice.pdf";
+          const extension = fileName.split(".").pop()?.toLowerCase() || "pdf";
+          const mimeTypes: Record<string, string> = {
+            pdf: "application/pdf",
+            jpg: "image/jpeg",
+            jpeg: "image/jpeg",
+            png: "image/png",
+            webp: "image/webp",
+          };
+          const fileType = invoiceFile.type && invoiceFile.type !== "application/octet-stream"
+            ? invoiceFile.type
+            : mimeTypes[extension];
+          if (!fileType) throw new Error("The stored invoice has an unsupported file type.");
+
+          const request = new FormData();
+          request.append("file", new File([invoiceFile], fileName, { type: fileType }));
+          response = await fetch(`${apiBaseUrl.replace(/\/+$/, "")}/api/invoices/extract`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${session.access_token}` },
+            body: request,
+          });
+        } else {
+          const request = new FormData();
+          request.append("action", "extract-software-license");
+          request.append("invoice_id", selectedInvoice.id);
+          response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/upload-invoice`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${session.access_token}` },
+            body: request,
+          });
+        }
         const result = await response.json();
-        if (!response.ok) throw new Error(result?.error || "Unable to extract license details from invoice.");
+        if (!response.ok) {
+          const message = typeof result?.error === "string"
+            ? result.error
+            : result?.error?.message || "Unable to extract license details from invoice.";
+          throw new Error(message);
+        }
         items = Array.isArray(result.software_license_details) ? result.software_license_details : [];
         setFetchedItems({ invoiceId: selectedInvoice.id, items });
         setSelectedLicenseIndex("0");
@@ -249,7 +296,7 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
               <FileInput className="mr-2 h-4 w-4" />{fetchingInvoice ? "Extracting from Invoice..." : extractedLicenseItems.length ? "Use License Details" : "Extract License Details"}
             </Button>
             {invoicesError && <p role="alert" className="text-xs text-destructive">
-              Unable to load invoices: {invoiceQueryError instanceof Error ? invoiceQueryError.message : "Please try again."}
+              Unable to load invoices: {getInvoiceQueryErrorMessage(invoiceQueryError)}
             </p>}
             {!invoicesError && invoiceOptions.filter((invoice: any) => invoice.invoice_file_url).length === 0 && !invoicesLoading && (
               <p className="text-xs text-muted-foreground">

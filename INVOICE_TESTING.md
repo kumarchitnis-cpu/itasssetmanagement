@@ -10,7 +10,7 @@ npm test
 npm run build
 ```
 
-The current automated tests cover health behavior, authentication gating, the schema-verification block, MIME/extension and file-signature validation, and configured upload-size enforcement. Invoice processing tests are not enabled because there is no verified schema/storage contract; the placeholder `503` responses prevent test traffic from touching production data.
+The current automated tests cover health behavior, authentication and role gating, the schema-verification block for persistence routes, MIME/extension and file-signature validation, upload-size enforcement, mocked Lovable Gateway extraction results, provider retries, and timeout handling. The extraction endpoint does not write invoice records. No integration tests use production files or records.
 
 ## Required staging coverage before cutover
 

@@ -40,4 +40,6 @@ A read-only Supabase metadata lookup for project `ogircmobvtbrrncarmpl` returned
 
 ## Current implementation boundary
 
-Only a database-independent backend scaffold and documentation have been added. Health, server configuration, token verification middleware, request protections, and explicit blocked invoice routes are present. Invoice extraction, storage, persistence, role authorization, frontend cutover, and Render deployment are deliberately not enabled pending schema-only metadata.
+The backend scaffold now includes an authenticated, admin/manager-only software-license extraction endpoint. The frontend downloads the selected invoice from the existing private Storage bucket and sends the file bytes to that endpoint when `VITE_API_BASE_URL` is configured. Extraction returns license details to the form; it does not write invoice or license-table records. The existing form save remains the user's explicit action.
+
+Invoice upload, invoice persistence, listing/detail endpoints, and full frontend cutover remain disabled pending live schema/policy verification and explicit deployment approval. The original Edge Function remains untouched.

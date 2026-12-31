@@ -1,14 +1,23 @@
 import { Router } from "express";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { authenticate } from "../middleware/authentication.middleware.js";
-import { invoiceController } from "../controllers/invoice.controller.js";
+import type { Environment } from "../config/environment.js";
+import { authenticate, authorizeInvoiceManager } from "../middleware/authentication.middleware.js";
+import { createInvoiceController } from "../controllers/invoice.controller.js";
+import { createUploadMiddleware, verifyUploadedFileSignature } from "../middleware/upload-validation.middleware.js";
 
-export function createInvoiceRouter(supabase: SupabaseClient): Router {
+export function createInvoiceRouter(supabase: SupabaseClient, environment: Environment): Router {
   const router = Router();
+  const invoiceController = createInvoiceController(environment.LOVABLE_API_KEY);
 
   router.use(authenticate(supabase));
+  router.use(authorizeInvoiceManager(supabase));
   router.post("/upload", invoiceController.upload);
-  router.post("/extract", invoiceController.extract);
+  router.post(
+    "/extract",
+    createUploadMiddleware(environment.MAX_FILE_SIZE_MB).single("file"),
+    verifyUploadedFileSignature,
+    invoiceController.extract,
+  );
   router.get("/", invoiceController.list);
   router.get("/:id", invoiceController.getById);
 

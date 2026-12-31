@@ -11,6 +11,7 @@ import { BulkWarrantyDialog } from "@/components/BulkWarrantyDialog";
 import { WarrantyOverview } from "@/components/WarrantyOverview";
 import { SerialDetailDialog } from "@/components/SerialDetailDialog";
 import { toast } from "sonner";
+import { isSoftwareOnlyInvoiceAsset } from "@/lib/assetClassification";
 
 export default function Assets() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -58,9 +59,9 @@ export default function Assets() {
     queryFn: async () => {
       const { data } = await supabase
         .from("assets")
-        .select("*, invoices(invoice_number)")
+        .select("*, invoices(invoice_number, software_license_details)")
         .order("created_at", { ascending: false });
-      return data || [];
+      return (data || []).filter((asset: any) => !isSoftwareOnlyInvoiceAsset(asset));
     },
   });
 

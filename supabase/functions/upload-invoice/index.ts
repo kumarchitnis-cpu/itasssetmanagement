@@ -43,7 +43,7 @@ async function parseInvoiceWithAI(fileBase64: string): Promise<any> {
 - Round-off adjustment
 - Total Amount (the grand total / net payable amount)
 - Bank Details: Bank Name, Account Number, IFSC Code, Branch Name
-- Asset Details (if available): Make/Brand, Model, Serial Number
+- Physical hardware asset details only: manufacturer/brand, model, and serial number. Never place software product names, publishers, activation codes, license keys, or subscription identifiers in these hardware fields.
 - Software license details for every software/license line item, when present: Product Name, Publisher, License Key or Activation Code, License Type/Plan, Number of Seats/Users, Start/Activation Date, Expiry/Renewal Date, Support/Subscription Term, and line item cost. Do not infer missing values; return an empty array when the invoice contains no software license.`;
 
   const response = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
@@ -430,9 +430,12 @@ serve(async (req) => {
       throw insertError;
     }
 
-    // Auto-create asset if asset details were extracted
+    // Do not turn software-only license details into a hardware asset.
     let assetRecord = null;
-    if (parsedData.make || parsedData.model || parsedData.serial_number) {
+    const hasSoftwareLicenses = Array.isArray(extractedLicenses) && extractedLicenses.length > 0;
+    const hasPhysicalHardware = Boolean(parsedData.serial_number)
+      || (!hasSoftwareLicenses && Boolean(parsedData.make || parsedData.model));
+    if (hasPhysicalHardware) {
       console.log('Auto-creating asset from extracted invoice data...');
       const assetData = {
         invoice_id: invoiceRecord.id,

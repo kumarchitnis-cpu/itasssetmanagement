@@ -15,6 +15,7 @@ import { findBestVendorMatch } from "@/lib/vendorMatch";
 import { useUserRole } from "@/hooks/useUserRole";
 import { toast } from "@/hooks/use-toast";
 import { getInvoiceApprovalBlockReason } from "@/lib/invoiceApproval";
+import { isSoftwareOnlyInvoiceAsset } from "@/lib/assetClassification";
 
 export default function InvoiceDetail() {
   const { id } = useParams<{ id: string }>();
@@ -46,8 +47,11 @@ export default function InvoiceDetail() {
   const { data: assets } = useQuery({
     queryKey: ["invoice-assets", id],
     queryFn: async () => {
-      const { data } = await supabase.from("assets").select("*").eq("invoice_id", id!);
-      return data || [];
+      const { data } = await supabase
+        .from("assets")
+        .select("*, invoices(invoice_number, software_license_details)")
+        .eq("invoice_id", id!);
+      return (data || []).filter((asset: any) => !isSoftwareOnlyInvoiceAsset(asset));
     },
     enabled: !!id,
   });

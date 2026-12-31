@@ -107,6 +107,12 @@ describe("invoice routes", () => {
             function: {
               name: "extract_invoice_data",
               arguments: JSON.stringify({
+                invoice_details: {
+                  vendor_name: "BigBasket",
+                  invoice_number: "INV-10",
+                  total_gst: 18,
+                  total_amount: 118,
+                },
                 software_licenses: [{ product_name: "BigBasket Suite", seats_total: 3 }],
               }),
             },
@@ -127,8 +133,61 @@ describe("invoice routes", () => {
       });
 
     expect(response.status).toBe(200);
+    expect(response.body.invoice_details).toMatchObject({
+      vendor_name: "BigBasket",
+      invoice_number: "INV-10",
+      total_gst: 18,
+      total_amount: 118,
+    });
     expect(response.body.software_license_details).toEqual([
       { product_name: "BigBasket Suite", seats_total: 3 },
     ]);
+  });
+
+  it("accepts stored invoice images with valid PNG and JPG signatures", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({
+      choices: [{
+        message: {
+          tool_calls: [{
+            function: {
+              name: "extract_invoice_data",
+              arguments: JSON.stringify({
+                invoice_details: { invoice_number: "INV-IMAGE" },
+                software_licenses: [],
+              }),
+            },
+          }],
+        },
+      }],
+    }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+
+    const attachments = [
+      {
+        filename: "invoice.png",
+        contentType: "image/png",
+        content: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      },
+      {
+        filename: "invoice.jpg",
+        contentType: "image/jpeg",
+        content: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+      },
+    ];
+
+    for (const attachment of attachments) {
+      const response = await request(createTestApp("manager", "test-api-key"))
+        .post("/api/invoices/extract")
+        .set("Authorization", "Bearer test-access-token")
+        .attach("file", attachment.content, {
+          filename: attachment.filename,
+          contentType: attachment.contentType,
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.invoice_details.invoice_number).toBe("INV-IMAGE");
+    }
   });
 });

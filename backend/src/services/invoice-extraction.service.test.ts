@@ -1,14 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { extractInvoiceSoftwareLicenses } from "./invoice-extraction.service.js";
+import { extractInvoiceData } from "./invoice-extraction.service.js";
 
-function gatewayResponse(licenses: unknown[]) {
+function gatewayResponse(
+  licenses: unknown[],
+  invoiceDetails: Record<string, unknown> = { invoice_number: "INV-100" },
+) {
   return new Response(JSON.stringify({
     choices: [{
       message: {
         tool_calls: [{
           function: {
             name: "extract_invoice_data",
-            arguments: JSON.stringify({ software_licenses: licenses }),
+            arguments: JSON.stringify({
+              invoice_details: invoiceDetails,
+              software_licenses: licenses,
+            }),
           },
         }],
       },
@@ -19,8 +25,8 @@ function gatewayResponse(licenses: unknown[]) {
   });
 }
 
-describe("invoice software-license extraction", () => {
-  it("returns validated license details from the existing provider response", async () => {
+describe("invoice extraction", () => {
+  it("returns invoice metadata and validated license details from the existing provider", async () => {
     let requestBody = "";
     const fetchImpl: typeof fetch = async (_input, init) => {
       requestBody = String(init?.body);
@@ -28,17 +34,34 @@ describe("invoice software-license extraction", () => {
         product_name: "BigBasket Suite",
         publisher: "BigBasket",
         seats_total: 3,
-      }]);
+      }], {
+        vendor_name: "BigBasket",
+        invoice_number: "INV-100",
+        invoice_date: "2026-01-15",
+        po_number: "PO-10",
+        total_gst: 18,
+        total_amount: 118,
+        currency: "INR",
+      });
     };
 
-    const details = await extractInvoiceSoftwareLicenses(
+    const details = await extractInvoiceData(
       Buffer.from("%PDF-1.7"),
       "application/pdf",
       "test-api-key",
       { fetchImpl },
     );
 
-    expect(details).toEqual([{
+    expect(details.invoice_details).toMatchObject({
+      vendor_name: "BigBasket",
+      invoice_number: "INV-100",
+      invoice_date: "2026-01-15",
+      po_number: "PO-10",
+      total_gst: 18,
+      total_amount: 118,
+      currency: "INR",
+    });
+    expect(details.software_license_details).toEqual([{
       product_name: "BigBasket Suite",
       publisher: "BigBasket",
       seats_total: 3,
@@ -53,7 +76,7 @@ describe("invoice software-license extraction", () => {
       return attempts === 1 ? new Response(null, { status: 503 }) : gatewayResponse([]);
     };
 
-    const details = await extractInvoiceSoftwareLicenses(
+    const details = await extractInvoiceData(
       Buffer.from("%PDF-1.7"),
       "application/pdf",
       "test-api-key",
@@ -61,7 +84,7 @@ describe("invoice software-license extraction", () => {
     );
 
     expect(attempts).toBe(2);
-    expect(details).toEqual([]);
+    expect(details.software_license_details).toEqual([]);
   });
 
   it("reports a timeout after bounded retries", async () => {
@@ -69,11 +92,22 @@ describe("invoice software-license extraction", () => {
       init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
     });
 
-    await expect(extractInvoiceSoftwareLicenses(
+    await expect(extractInvoiceData(
       Buffer.from("%PDF-1.7"),
       "application/pdf",
       "test-api-key",
       { fetchImpl, timeoutMs: 1, retryDelayMs: 0 },
     )).rejects.toMatchObject({ code: "EXTRACTION_TIMEOUT" });
+  });
+
+  it("rejects incomplete provider output without accepting partial invoice data", async () => {
+    const fetchImpl: typeof fetch = async () => gatewayResponse([{ publisher: "Missing product name" }]);
+
+    await expect(extractInvoiceData(
+      Buffer.from("%PDF-1.7"),
+      "application/pdf",
+      "test-api-key",
+      { fetchImpl },
+    )).rejects.toMatchObject({ code: "INVALID_EXTRACTION_RESPONSE" });
   });
 });

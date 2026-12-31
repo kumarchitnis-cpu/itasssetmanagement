@@ -35,6 +35,25 @@ describe("invoice upload validation", () => {
     expect(response.status).toBe(204);
   });
 
+  it.each([
+    {
+      filename: "invoice.png",
+      contentType: "image/png",
+      content: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    },
+    {
+      filename: "invoice.jpg",
+      contentType: "image/jpeg",
+      content: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    },
+  ])("accepts a valid $contentType attachment", async ({ filename, contentType, content }) => {
+    const response = await request(createUploadApp(15))
+      .post("/upload")
+      .attach("file", content, { filename, contentType });
+
+    expect(response.status).toBe(204);
+  });
+
   it("rejects file content that does not match its declared format", async () => {
     const response = await request(createUploadApp(15))
       .post("/upload")

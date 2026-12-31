@@ -33,13 +33,13 @@ A read-only Supabase metadata lookup for project `ogircmobvtbrrncarmpl` returned
 ## Required backend changes and compatibility points
 
 - A Node/Express service needs server-only credentials, access-token verification, restricted CORS, security headers, rate limiting, upload validation, request IDs, and structured errors.
-- Existing upload and software-license re-extraction use one Edge Function contract; frontend integration must preserve both behaviors.
+- Existing invoice uploads continue to use the existing Edge Function. The License re-extraction frontend now downloads the selected invoice attachment from private Storage and sends its bytes to the Node API.
 - Existing UI accepts PDF only and limits it to 10 MB; the proposed API requires PDF/image input and a 15 MB initial limit.
 - Existing invoice upload may create assets and logs audit events. Any cutover must preserve intended behavior without changing asset workflows.
 - The proposed API endpoints must not write invoices or storage objects until the actual schema, authorization rules, and private bucket configuration have been verified.
 
 ## Current implementation boundary
 
-The backend scaffold now includes an authenticated, admin/manager-only software-license extraction endpoint. The frontend downloads the selected invoice from the existing private Storage bucket and sends the file bytes to that endpoint when `VITE_API_BASE_URL` is configured. Extraction returns license details to the form; it does not write invoice or license-table records. The existing form save remains the user's explicit action.
+The backend scaffold now includes an authenticated, admin/manager-only software-license extraction endpoint. The frontend resolves the existing `invoice_file_url` storage key (including supported Supabase Storage URLs), downloads the file from the private `invoices` bucket, validates its size and PDF/PNG/JPEG type, and sends the file bytes to the Node API. The response includes invoice metadata and license items; the existing editable form is populated without writing invoice or license-table records. The existing form save remains the user's explicit action. Extraction now requires `VITE_API_BASE_URL`; it no longer sends the file-less legacy Edge Function request.
 
-Invoice upload, invoice persistence, listing/detail endpoints, and full frontend cutover remain disabled pending live schema/policy verification and explicit deployment approval. The original Edge Function remains untouched.
+Invoice upload, invoice persistence, listing/detail endpoints, and production deployment remain disabled pending live schema/policy verification and explicit deployment approval. The original Edge Function remains untouched. Its current upload handler accepts PDFs only; new-image uploads have not been enabled because its behavior and the database/storage integration have not been changed.

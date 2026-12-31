@@ -15,6 +15,7 @@ import { Plus, Key, Users, Trash2, FileInput } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { StatsCard } from "@/components/StatsCard";
 import { CalendarClock, Package as PkgIcon } from "lucide-react";
+import { downloadInvoiceAttachment } from "@/lib/invoiceStorage";
 
 function getInvoiceQueryErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -114,6 +115,10 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
   const [entryMode, setEntryMode] = useState<"choose" | "invoice" | "manual">("choose");
   const [hasFetchedInvoice, setHasFetchedInvoice] = useState(false);
   const [fetchedItems, setFetchedItems] = useState<{ invoiceId: string; items: any[] } | null>(null);
+  const [fetchedInvoiceDetails, setFetchedInvoiceDetails] = useState<{
+    invoiceId: string;
+    details: Record<string, unknown>;
+  } | null>(null);
   const [fetchingInvoice, setFetchingInvoice] = useState(false);
   const {
     data: invoiceOptions = [],
@@ -142,6 +147,7 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
       setEntryMode(lic ? "manual" : "choose");
       setHasFetchedInvoice(false);
       setFetchedItems(null);
+      setFetchedInvoiceDetails(null);
     }
   }, [open, lic]);
   const fetchFromInvoice = async () => {
@@ -150,61 +156,75 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
       return;
     }
     let items = extractedLicenseItems;
+    let invoiceDetailsForForm = fetchedInvoiceDetails?.invoiceId === selectedInvoice.id
+      ? fetchedInvoiceDetails.details
+      : {};
     if (!items.length) {
       setFetchingInvoice(true);
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session?.access_token) throw new Error("Please sign in again and retry.");
         const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
-        let response: Response;
-
-        if (apiBaseUrl) {
-          const { data: invoiceFile, error: downloadError } = await supabase.storage
-            .from("invoices")
-            .download(selectedInvoice.invoice_file_url);
-          if (downloadError) {
-            throw new Error(`Unable to download the stored invoice: ${downloadError.message}`);
-          }
-
-          const fileName = selectedInvoice.invoice_file_url.split("/").pop() || "invoice.pdf";
-          const extension = fileName.split(".").pop()?.toLowerCase() || "pdf";
-          const mimeTypes: Record<string, string> = {
-            pdf: "application/pdf",
-            jpg: "image/jpeg",
-            jpeg: "image/jpeg",
-            png: "image/png",
-            webp: "image/webp",
-          };
-          const fileType = invoiceFile.type && invoiceFile.type !== "application/octet-stream"
-            ? invoiceFile.type
-            : mimeTypes[extension];
-          if (!fileType) throw new Error("The stored invoice has an unsupported file type.");
-
-          const request = new FormData();
-          request.append("file", new File([invoiceFile], fileName, { type: fileType }));
-          response = await fetch(`${apiBaseUrl.replace(/\/+$/, "")}/api/invoices/extract`, {
-            method: "POST",
-            headers: { Authorization: `Bearer ${session.access_token}` },
-            body: request,
-          });
-        } else {
-          const request = new FormData();
-          request.append("action", "extract-software-license");
-          request.append("invoice_id", selectedInvoice.id);
-          response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/upload-invoice`, {
-            method: "POST",
-            headers: { Authorization: `Bearer ${session.access_token}` },
-            body: request,
-          });
+        if (!apiBaseUrl) {
+          throw new Error("Invoice extraction API is not configured. Set VITE_API_BASE_URL and rebuild the frontend.");
         }
-        const result = await response.json();
+
+        const { blob, storageKey } = await downloadInvoiceAttachment(
+          supabase.storage,
+          selectedInvoice.invoice_file_url,
+        );
+        if (blob.size > 15 * 1024 * 1024) {
+          throw new Error("The stored invoice exceeds the 15 MB extraction limit.");
+        }
+
+        const fileName = storageKey.split("/").pop() || "invoice.pdf";
+        const extension = fileName.split(".").pop()?.toLowerCase() || "";
+        const mimeTypes: Record<string, string> = {
+          pdf: "application/pdf",
+          jpg: "image/jpeg",
+          jpeg: "image/jpeg",
+          png: "image/png",
+        };
+        const expectedMimeType = mimeTypes[extension];
+        if (!expectedMimeType) {
+          throw new Error("Only PDF, PNG, and JPG invoice attachments can be extracted.");
+        }
+        const fileType = blob.type && blob.type !== "application/octet-stream"
+          ? blob.type
+          : expectedMimeType;
+        if (fileType !== expectedMimeType) {
+          throw new Error("The invoice file extension does not match its stored MIME type.");
+        }
+
+        const request = new FormData();
+        request.append("file", new File([blob], fileName, { type: fileType }));
+        const response = await fetch(`${apiBaseUrl.replace(/\/+$/, "")}/api/invoices/extract`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${session.access_token}` },
+          body: request,
+        });
+        const responseText = await response.text();
+        let result: any;
+        try {
+          result = JSON.parse(responseText);
+        } catch {
+          throw new Error(`Invoice extraction API returned an invalid response (HTTP ${response.status}).`);
+        }
         if (!response.ok) {
           const message = typeof result?.error === "string"
             ? result.error
             : result?.error?.message || "Unable to extract license details from invoice.";
           throw new Error(message);
         }
+        if (!result.invoice_details || typeof result.invoice_details !== "object") {
+          throw new Error("Invoice extraction response did not include invoice details.");
+        }
+        invoiceDetailsForForm = result.invoice_details;
         items = Array.isArray(result.software_license_details) ? result.software_license_details : [];
+        setFetchedInvoiceDetails({
+          invoiceId: selectedInvoice.id,
+          details: invoiceDetailsForForm,
+        });
         setFetchedItems({ invoiceId: selectedInvoice.id, items });
         setSelectedLicenseIndex("0");
         if (!items.length) {
@@ -227,23 +247,41 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
       toast({ title: "Select an invoice license item", variant: "destructive" });
       return;
     }
+    const invoiceDetails = invoiceDetailsForForm;
+    const invoiceNumber = String(invoiceDetails.invoice_number || selectedInvoice.invoice_number || "");
+    const vendorName = String(invoiceDetails.vendor_name || selectedInvoice.vendor_name || "");
+    const invoiceDate = String(invoiceDetails.invoice_date || selectedInvoice.invoice_date || "");
+    const unitPrice = item.unit_price ?? invoiceDetails.unit_price;
+    const notes = [
+      item.support_term ? `Support / subscription term: ${item.support_term}` : "",
+      `Imported from invoice ${invoiceNumber}`,
+      vendorName ? `Vendor: ${vendorName}` : "",
+      invoiceDetails.po_number ? `PO reference: ${invoiceDetails.po_number}` : "",
+      unitPrice != null ? `Unit price: ${unitPrice} ${invoiceDetails.currency || ""}`.trim() : "",
+      invoiceDetails.cgst_amount != null ? `CGST: ${invoiceDetails.cgst_amount}` : "",
+      invoiceDetails.sgst_amount != null ? `SGST: ${invoiceDetails.sgst_amount}` : "",
+      invoiceDetails.igst_amount != null ? `IGST: ${invoiceDetails.igst_amount}` : "",
+      invoiceDetails.total_gst != null ? `Total GST: ${invoiceDetails.total_gst}` : "",
+      invoiceDetails.total_amount != null
+        ? `Invoice total: ${invoiceDetails.total_amount} ${invoiceDetails.currency || ""}`.trim()
+        : "",
+    ].filter(Boolean).join("\n");
     const printedType = String(item.license_type || "").toLowerCase();
     const licenseType = ["Perpetual", "Subscription", "Volume", "OEM", "Trial"].find((type) => printedType.includes(type.toLowerCase())) || "Subscription";
     setForm((current: any) => ({
       ...current,
       product_name: item.product_name || current.product_name || "",
-      publisher: item.publisher || selectedInvoice.vendor_name || current.publisher || "",
+      publisher: item.publisher || vendorName || current.publisher || "",
       license_key: item.license_key || "",
       license_type: licenseType,
-      seats_total: item.seats_total ?? current.seats_total ?? 1,
+      seats_total: item.seats_total ?? item.quantity ?? current.seats_total ?? 1,
       start_date: item.start_date || current.start_date || null,
-      purchase_date: selectedInvoice.invoice_date || current.purchase_date || null,
+      purchase_date: invoiceDate || current.purchase_date || null,
       expiry_date: item.expiry_date || current.expiry_date || null,
-      cost: item.cost ?? current.cost ?? 0,
+      cost: item.cost ?? unitPrice ?? current.cost ?? 0,
       vendor_id: selectedInvoice.vendor_id || current.vendor_id || null,
       po_id: selectedInvoice.po_id || current.po_id || null,
-      notes: [item.support_term ? `Support / subscription term: ${item.support_term}` : "", `Imported from invoice ${selectedInvoice.invoice_number}`]
-        .filter(Boolean).join("\n"),
+      notes,
     }));
     setHasFetchedInvoice(true);
     toast({ title: "License details fetched", description: `Fields filled from invoice ${selectedInvoice.invoice_number}. Review before saving.` });
@@ -300,7 +338,7 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
             </p>}
             {!invoicesError && invoiceOptions.filter((invoice: any) => invoice.invoice_file_url).length === 0 && !invoicesLoading && (
               <p className="text-xs text-muted-foreground">
-                No uploaded invoice PDFs are available. Upload a PDF from Invoices, or switch to manual entry.
+                No uploaded invoice attachments are available. Upload a PDF from Invoices, or switch to manual entry.
               </p>
             )}
             <Button type="button" variant="ghost" size="sm" onClick={() => { setEntryMode("choose"); setHasFetchedInvoice(false); }}>Choose a different method</Button>

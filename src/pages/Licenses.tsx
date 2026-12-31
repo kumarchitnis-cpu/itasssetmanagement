@@ -15,6 +15,11 @@ import { Plus, Key, Users, Trash2, FileInput } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { StatsCard } from "@/components/StatsCard";
 import { CalendarClock, Package as PkgIcon } from "lucide-react";
+import {
+  getInvoiceLicenseDetails,
+  normalizeInvoiceLicenseDetails,
+  type InvoiceLicenseDetail,
+} from "@/lib/invoiceLicenseDetails";
 
 export default function Licenses() {
   const [open, setOpen] = useState(false);
@@ -105,7 +110,7 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
   const [selectedLicenseIndex, setSelectedLicenseIndex] = useState("0");
   const [entryMode, setEntryMode] = useState<"choose" | "invoice" | "manual">("choose");
   const [hasFetchedInvoice, setHasFetchedInvoice] = useState(false);
-  const [fetchedItems, setFetchedItems] = useState<{ invoiceId: string; items: any[] } | null>(null);
+  const [fetchedItems, setFetchedItems] = useState<{ invoiceId: string; items: InvoiceLicenseDetail[] } | null>(null);
   const [fetchingInvoice, setFetchingInvoice] = useState(false);
   const {
     data: invoiceOptions = [],
@@ -118,14 +123,18 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("invoices")
-        .select("id, invoice_number, invoice_date, vendor_name, vendor_id, po_id, invoice_file_url")
+        .select("id, invoice_number, invoice_date, vendor_name, vendor_id, po_id, invoice_file_url, software_license_details")
         .order("created_at", { ascending: false });
       if (error) throw error;
       return data || [];
     },
   });
   const selectedInvoice = invoiceOptions.find((invoice: any) => invoice.id === selectedInvoiceId) as any;
-  const extractedLicenseItems = (fetchedItems?.invoiceId === selectedInvoiceId ? fetchedItems.items : []) as any[];
+  const extractedLicenseItems = getInvoiceLicenseDetails(
+    selectedInvoiceId,
+    selectedInvoice?.software_license_details,
+    fetchedItems,
+  );
   useMemo(() => {
     if (open) {
       setForm(lic || { status: "Active", seats_total: 1, seats_used: 0, license_type: "Subscription" });
@@ -157,7 +166,7 @@ function LicenseDialog({ open, onOpenChange, lic, onSuccess }: any) {
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result?.error || "Unable to extract license details from invoice.");
-        items = Array.isArray(result.software_license_details) ? result.software_license_details : [];
+        items = normalizeInvoiceLicenseDetails(result.software_license_details);
         setFetchedItems({ invoiceId: selectedInvoice.id, items });
         setSelectedLicenseIndex("0");
         if (!items.length) {
